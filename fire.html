@@ -86,7 +86,7 @@ const Snd = {
 };
 
 // ---------- 카메라 / 인식 ----------
-let landmarker = null, lastVT = -1, person = null, maskOK = true, seenT = 0;
+let landmarker = null, lastVT = -1, person = null, people = [], maskOK = true, seenT = 0;
 const maskCv = document.createElement('canvas'), maskCtx = maskCv.getContext('2d');
 const cutCv = document.createElement('canvas'), cutCtx = cutCv.getContext('2d');
 let hasCut = false;
@@ -97,12 +97,13 @@ async function startCamera() {
 async function loadModel() {
   const mod = await import(MP_BASE + '/vision_bundle.mjs');
   const fs = await mod.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
-  const mk = d => mod.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true, minPoseDetectionConfidence: .4, minPosePresenceConfidence: .4, minTrackingConfidence: .4 });
+  const mk = d => mod.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 4, outputSegmentationMasks: true, minPoseDetectionConfidence: .4, minPosePresenceConfidence: .4, minTrackingConfidence: .4 });
   try { landmarker = await mk('GPU'); } catch (e) { landmarker = await mk('CPU'); }
 }
 let cutCover = 0;
-function makeCutout(mask) {   // 아이 모습만 오려내기
-  const mw = mask.width, mh = mask.height, f = mask.getAsFloat32Array();
+function makeCutout(masks) {   // 사람 모습만 오려내기 (여러 명이면 합쳐서)
+  const mw = masks[0].width, mh = masks[0].height, f = Float32Array.from(masks[0].getAsFloat32Array());
+  for (let m = 1; m < masks.length; m++) { const g = masks[m].getAsFloat32Array(); if (g.length === f.length) for (let i = 0; i < f.length; i++) if (g[i] > f[i]) f[i] = g[i]; }
   if (maskCv.width !== mw || maskCv.height !== mh) { maskCv.width = mw; maskCv.height = mh; }
   const img = maskCtx.createImageData(mw, mh), d = img.data; let on = 0;
   for (let i = 0, j = 0; i < f.length; i++, j += 4) { const a = f[i], v = a > .55 ? 255 : a > .35 ? (a - .35) * 1275 : 0; d[j] = d[j + 1] = d[j + 2] = 255; d[j + 3] = v; if (a > .5) on++; }
@@ -116,17 +117,21 @@ function makeCutout(mask) {   // 아이 모습만 오려내기
   hasCut = cutCover > .01 && cutCover < .85;   // 사람이 제대로 잡혔을 때만 오려낸 모습 사용
 }
 function detect(now) {
-  if (window.__fakePerson) { person = window.__fakePerson(); if (person) seenT = now; return; }
+  if (window.__fakePeople) { people = window.__fakePeople() || []; pickMain(); if (people.length) seenT = now; return; }
+  if (window.__fakePerson) { const p = window.__fakePerson(); people = p ? [p] : []; pickMain(); if (p) seenT = now; return; }
   if (!landmarker || video.readyState < 2 || video.currentTime === lastVT) return;
   lastVT = video.currentTime;
   let res; try { res = landmarker.detectForVideo(video, now); } catch (e) { return; }
-  const l = res.landmarks && res.landmarks[0];
-  if (l) {
-    person = { n: l.map(p => [1 - p.x, p.y]), vis: l.map(p => p.visibility == null ? 1 : p.visibility) };   // 거울처럼 좌우 반전
-    seenT = now;
-  } else person = null;
-  const m = res.segmentationMasks && res.segmentationMasks[0];
-  if (m) { if (maskOK && l) { try { makeCutout(m); } catch (e) { maskOK = false; hasCut = false; } } else hasCut = false; try { m.close(); } catch (e) {} }
+  const L = res.landmarks || [];
+  people = L.map(l => ({ n: l.map(p => [1 - p.x, p.y]), vis: l.map(p => p.visibility == null ? 1 : p.visibility) }));   // 거울처럼 좌우 반전
+  pickMain(); if (people.length) seenT = now;
+  const ms = res.segmentationMasks || [];
+  if (ms.length) { if (maskOK && L.length) { try { makeCutout(ms); } catch (e) { maskOK = false; hasCut = false; } } else hasCut = false; for (const m of ms) try { m.close(); } catch (e) {} }
+}
+function pickMain() {   // 왼쪽부터 순서대로, 운전은 가장 가까운(큰) 사람
+  people.sort((a, b) => (a.n[11][0] + a.n[12][0]) - (b.n[11][0] + b.n[12][0]));
+  let best = null, bw = -1; for (const p of people) { const w = Math.abs(p.n[11][0] - p.n[12][0]); if (w > bw) { bw = w; best = p; } }
+  person = best;
 }
 const VA = () => (video.videoWidth && video.videoHeight) ? video.videoWidth / video.videoHeight : 16 / 9;
 // 아이 모습이 그려지는 자리
@@ -143,14 +148,16 @@ function drawPerson(r, round) {
   else if (video.readyState >= 2) { if (!round) { ctx.beginPath(); ctx.roundRect(0, 0, r.w, r.h, 26 * K); ctx.clip(); } ctx.drawImage(video, 0, 0, r.w, r.h); if (!round) { ctx.lineWidth = 10 * K; ctx.strokeStyle = '#fff'; ctx.stroke(); } }
   ctx.restore();
   if (round) rrect(r.x, r.y, r.w, r.h, 22 * K, WHITE, 5 * K);
-  if (person && vis(0, 7, 8)) drawHelmet(r);
+  const keep = person; people.forEach((pp, i) => { person = pp; if (vis(0, 7, 8)) drawHelmet(r, i); }); person = keep;
 }
-function drawHelmet(r) {   // 소방관 모자
+const HELMET = [[236, 60, 64], [255, 196, 40], [70, 140, 240], [130, 200, 90]];
+function drawHelmet(r, idx) {   // 소방관 모자 (사람마다 색이 달라요)
+  const hc = HELMET[(idx || 0) % 4], hd = [hc[0] * .8, hc[1] * .8, hc[2] * .8];
   const n = P(r, 0), e1 = P(r, 7), e2 = P(r, 8), ew = Math.hypot(e1[0] - e2[0], e1[1] - e2[1]), s = Math.max(14, ew * 1.25);
   const cx = (e1[0] + e2[0]) / 2, cy = Math.min(e1[1], e2[1]) - s * .42, tilt = Math.atan2(e2[1] - e1[1], e2[0] - e1[0]);
   ctx.save(); ctx.translate(cx, cy); ctx.rotate(e2[0] > e1[0] ? tilt : tilt + Math.PI);
-  ell(0, s * .28, s * .95, s * .2, [196, 40, 50]);
-  ctx.beginPath(); ctx.ellipse(0, s * .22, s * .62, s * .62, 0, Math.PI, 0); ctx.closePath(); ctx.fillStyle = css([236, 60, 64]); ctx.fill();
+  ell(0, s * .28, s * .95, s * .2, hd);
+  ctx.beginPath(); ctx.ellipse(0, s * .22, s * .62, s * .62, 0, Math.PI, 0); ctx.closePath(); ctx.fillStyle = css(hc); ctx.fill();
   rrect(-s * .06, -s * .4, s * .12, s * .6, s * .06, [255, 120, 110]);
   ctx.beginPath(); ctx.ellipse(-s * .25, -s * .05, s * .14, s * .08, -.6, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.fill();
   rrect(-s * .2, -s * .02, s * .4, s * .3, s * .07, [255, 214, 90]); star5(0, s * .13, s * .1, [236, 60, 64]);
@@ -160,7 +167,7 @@ function drawHelmet(r) {   // 소방관 모자
 // ---------- 게임 상태 ----------
 let state = 'title', errMsg = '', loadMsg = '', mode = 'drive', modeT = 0, badges = 0, parts = [];
 let stars = 0, sirenOn = false, steer = 0;
-let fires = [], drops = [], grabbing = false, grabT = 0, releaseT = 0, nozzle = null, aim = -Math.PI / 2, doneT = -1, houseKind = 0, mouseHose = null, embers = [], smoke = [];
+let hoses = [], mouseHs = { grabbing: false, aim: -Math.PI / 2, nozzle: null }, fires = [], drops = [], grabbing = false, grabT = 0, releaseT = 0, nozzle = null, aim = -Math.PI / 2, doneT = -1, houseKind = 0, mouseHose = null, embers = [], smoke = [];
 const btn = {}, keys = {};
 
 function burst(x, y, n, cols, sp, kinds) { const t = performance.now(); for (let i = 0; i < n; i++) { const a = rnd(0, TAU), v = rnd(100, sp || 420) * K; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200 * K, t0: t, life: rnd(700, 1300), k: pick(kinds || ['s', 'h', 'c']), col: pick(cols || [[255, 206, 60], [255, 150, 186], [120, 196, 250], [126, 214, 160]]), r: rnd(8, 16) * K }); } }
@@ -346,36 +353,45 @@ function drawTruckRear(x, y, s, st, now, sp) {
 function startFire(now) {
   mode = 'fire'; modeT = now; doneT = -1; drops = []; embers = []; smoke = []; houseKind = (houseKind + 1) % 3;
   const spots = [[.14, .38], [.86, .38], [.5, .17], [.86, .72]];
-  fires = spots.slice(0, 2).concat(spots.slice(2).sort(() => Math.random() - .5).slice(0, 1)).map(([fx, fy]) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU), hitT: 0 }));
+  const nF = Math.min(4, 2 + Math.max(1, people.length));
+  fires = spots.slice(0, 2).concat(spots.slice(2).sort(() => Math.random() - .5).slice(0, nF - 2)).map(([fx, fy]) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU), hitT: 0 }));
   sirenOn = false; Snd.setSiren(false); Snd.setEngine(false, 0); Snd.alarm();
 }
 function firePos(f) { return [f.fx * W, f.fy * H]; }
 function fireR(f) { return Math.min(W, H) * .11 * (.4 + .6 * Math.max(0, f.hp)); }
 function updateFire(now, dt) {
   const r = fireRect();
-  let tip = null, dir = null;
-  if (mouseHose) { tip = [W / 2, H * .75]; dir = Math.atan2(mouseHose[1] - tip[1], mouseHose[0] - tip[0]); grabbing = true; }
-  else if (person && vis(13, 14, 15, 16)) {
-    const sw = shoulderW(), w1 = person.n[15], w2 = person.n[16], a = VA(), d = Math.hypot((w1[0] - w2[0]) * a, w1[1] - w2[1]);
-    if (!grabbing && d < sw * .95) { if (!grabT) grabT = now; if (now - grabT > 150) { grabbing = true; Snd.pop(); } } else if (grabbing && d > sw * 1.6) { if (!releaseT) releaseT = now; if (now - releaseT > 400) grabbing = false; } else { grabT = 0; releaseT = 0; }
-    if (grabbing) {
-      const wm = [(P(r, 15)[0] + P(r, 16)[0]) / 2, (P(r, 15)[1] + P(r, 16)[1]) / 2], em = [(P(r, 13)[0] + P(r, 14)[0]) / 2, (P(r, 13)[1] + P(r, 14)[1]) / 2], sm = [(P(r, 11)[0] + P(r, 12)[0]) / 2, (P(r, 11)[1] + P(r, 12)[1]) / 2];
-      let vx = wm[0] - em[0], vy = wm[1] - em[1]; const swp = sw * r.h;
-      if (Math.hypot(vx, vy) < swp * .35) { vx = wm[0] - sm[0]; vy = wm[1] - sm[1]; }
-      dir = Math.hypot(vx, vy) < swp * .3 ? -Math.PI / 2 : Math.atan2(vy, vx);
-      tip = wm;
-    }
-  } else grabbing = false;
-  if (grabbing && dir != null) {
-    let best = null, bd = .75;
+  const keep = person, list = people.slice(0, 4);
+  while (hoses.length < list.length) hoses.push({ grabbing: false, grabT: 0, releaseT: 0, aim: -Math.PI / 2, nozzle: null });
+  hoses.length = Math.max(list.length, 0);
+  const active = [];
+  list.forEach((pp, idx) => {
+    const hs = hoses[idx]; person = pp; let tip = null, dir = null;
+    if (vis(13, 14, 15, 16)) {
+      const sw = shoulderW(), w1 = person.n[15], w2 = person.n[16], a = VA(), d = Math.hypot((w1[0] - w2[0]) * a, w1[1] - w2[1]);
+      if (!hs.grabbing && d < sw * .95) { if (!hs.grabT) hs.grabT = now; if (now - hs.grabT > 150) { hs.grabbing = true; Snd.pop(); } } else if (hs.grabbing && d > sw * 1.6) { if (!hs.releaseT) hs.releaseT = now; if (now - hs.releaseT > 400) hs.grabbing = false; } else { hs.grabT = 0; hs.releaseT = 0; }
+      if (hs.grabbing) {
+        const wm = [(P(r, 15)[0] + P(r, 16)[0]) / 2, (P(r, 15)[1] + P(r, 16)[1]) / 2], em = [(P(r, 13)[0] + P(r, 14)[0]) / 2, (P(r, 13)[1] + P(r, 14)[1]) / 2], sm = [(P(r, 11)[0] + P(r, 12)[0]) / 2, (P(r, 11)[1] + P(r, 12)[1]) / 2];
+        let vx = wm[0] - em[0], vy = wm[1] - em[1]; const swp = sw * r.h;
+        if (Math.hypot(vx, vy) < swp * .35) { vx = wm[0] - sm[0]; vy = wm[1] - sm[1]; }
+        dir = Math.hypot(vx, vy) < swp * .3 ? -Math.PI / 2 : Math.atan2(vy, vx); tip = wm;
+      }
+    } else hs.grabbing = false;
+    if (hs.grabbing && dir != null) active.push([hs, tip, dir, idx]); else hs.nozzle = null;
+  });
+  person = keep;
+  if (mouseHose) { const tip = [W / 2, H * .75]; mouseHs.grabbing = true; active.push([mouseHs, tip, Math.atan2(mouseHose[1] - tip[1], mouseHose[0] - tip[0]), 0]); } else { mouseHs.grabbing = false; mouseHs.nozzle = null; }
+  for (const [hs, tip, dir0, idx] of active) {
+    let dir = dir0, best = null, bd = .75;
     for (const f of fires) if (!f.out) { const fp0 = firePos(f), dd = Math.hypot(fp0[0] - tip[0], fp0[1] - tip[1]), fp = [fp0[0], fp0[1] - dd * dd * 130 * K / Math.pow(1220 * K, 2)], fa = Math.atan2(fp[1] - tip[1], fp[0] - tip[0]); const df = Math.abs(((fa - dir) % TAU + TAU * 1.5) % TAU - Math.PI); if (df < bd) { bd = df; best = fa; } }
     if (best != null) dir = dir + (((best - dir) % TAU + TAU * 1.5) % TAU - Math.PI) * .6;
-    aim = aim + ((((dir - aim) % TAU) + TAU * 1.5) % TAU - Math.PI) * Math.min(1, dt * 12);
-    nozzle = { x: tip[0], y: tip[1], a: aim };
-    const L = 46 * K, nx = tip[0] + Math.cos(aim) * L, ny = tip[1] + Math.sin(aim) * L;
-    for (let i = 0; i < 5; i++) { const a = aim + rnd(-.04, .04), v = rnd(1150, 1300) * K; drops.push({ x: nx, y: ny, px: nx, py: ny, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, s: rnd(.7, 1.3) }); }
-    Snd.setWater(true);
-  } else { if (!grabbing) nozzle = null; Snd.setWater(false); }
+    hs.aim = hs.aim + ((((dir - hs.aim) % TAU) + TAU * 1.5) % TAU - Math.PI) * Math.min(1, dt * 12);
+    hs.nozzle = { x: tip[0], y: tip[1], a: hs.aim, idx };
+    const L = 46 * K, nx = tip[0] + Math.cos(hs.aim) * L, ny = tip[1] + Math.sin(hs.aim) * L;
+    for (let i = 0; i < 5; i++) { const a = hs.aim + rnd(-.04, .04), v = rnd(1150, 1300) * K; drops.push({ x: nx, y: ny, px: nx, py: ny, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, s: rnd(.7, 1.3) }); }
+  }
+  grabbing = active.length > 0; nozzle = active.length ? active[0][0].nozzle : null;
+  Snd.setWater(grabbing);
   for (const d of drops) {
     d.t += dt; d.px = d.x; d.py = d.y; d.vy += 260 * K * dt; d.x += d.vx * dt; d.y += d.vy * dt;
     for (const f of fires) if (!f.out) {
@@ -394,7 +410,7 @@ function updateFire(now, dt) {
   for (const e of embers) { e.x += e.vx * dt + Math.sin(now / 200 + e.t0) * .5; e.y += e.vy * dt; }
   embers = embers.filter(e => now - e.t0 < e.life); smoke = smoke.filter(s => now - s.t0 < s.life);
   if (doneT < 0 && fires.length && fires.every(f => f.out)) { doneT = now; badges++; Snd.setWater(false); setTimeout(() => { Snd.win(); burst(W / 2, 150 * K, 70); }, 900); }
-  if (doneT > 0 && now - doneT > 5200) { grabbing = false; startDrive(now); }
+  if (doneT > 0 && now - doneT > 5200) { grabbing = false; for (const hs of hoses) hs.grabbing = false; startDrive(now); }
 }
 function drawFlame(x, y, r, now, life, faceOn, ph) {
   ph = ph || 0; const t = now / 110 + ph;
@@ -463,13 +479,14 @@ function drawFireScene(now) {
   const r = fireRect();
   // 호스: 소방차 릴 → 아이 손
   const reel = [-W * .04 + 60 * Math.min(W, H * 1.7) / 2300, H * .98 - 200 * Math.min(W, H * 1.7) / 2300];
-  if (nozzle && grabbing) {
-    const nb = [nozzle.x - Math.cos(nozzle.a) * 20 * K, nozzle.y - Math.sin(nozzle.a) * 20 * K];
-    const hose = () => { ctx.beginPath(); ctx.moveTo(reel[0], reel[1]); ctx.bezierCurveTo(reel[0] + W * .1, H * 1.02, nb[0] - Math.cos(nozzle.a) * 200 * K, H * .98, nb[0] - Math.cos(nozzle.a) * 70 * K, nb[1] - Math.sin(nozzle.a) * 70 * K + 40 * K); ctx.quadraticCurveTo(nb[0] - Math.cos(nozzle.a) * 30 * K, nb[1] - Math.sin(nozzle.a) * 30 * K, nb[0], nb[1]); };
-    hose(); ctx.lineCap = 'round'; ctx.lineWidth = 30 * K; ctx.strokeStyle = css([160, 30, 40]); ctx.stroke(); hose(); ctx.lineWidth = 20 * K; ctx.strokeStyle = css([226, 56, 60]); ctx.stroke(); hose(); ctx.lineWidth = 6 * K; ctx.strokeStyle = css([255, 140, 130], .7); ctx.stroke();
+  const nzs = hoses.concat([mouseHs]).filter(h => h.grabbing && h.nozzle).map(h => h.nozzle);
+  for (const nz of nzs) {
+    const nb = [nz.x - Math.cos(nz.a) * 20 * K, nz.y - Math.sin(nz.a) * 20 * K], hc = HELMET[nz.idx % 4], hd = [hc[0] * .7, hc[1] * .7, hc[2] * .7];
+    const hose = () => { ctx.beginPath(); ctx.moveTo(reel[0], reel[1]); ctx.bezierCurveTo(reel[0] + W * .1, H * 1.02, nb[0] - Math.cos(nz.a) * 200 * K, H * .98, nb[0] - Math.cos(nz.a) * 70 * K, nb[1] - Math.sin(nz.a) * 70 * K + 40 * K); ctx.quadraticCurveTo(nb[0] - Math.cos(nz.a) * 30 * K, nb[1] - Math.sin(nz.a) * 30 * K, nb[0], nb[1]); };
+    hose(); ctx.lineCap = 'round'; ctx.lineWidth = 30 * K; ctx.strokeStyle = css(hd); ctx.stroke(); hose(); ctx.lineWidth = 20 * K; ctx.strokeStyle = css(hc); ctx.stroke(); hose(); ctx.lineWidth = 6 * K; ctx.strokeStyle = css([255, 255, 255], .45); ctx.stroke();
   }
   drawPerson(r, false);
-  if (nozzle && grabbing) {
+  for (const nozzle of nzs) {
     ctx.save(); ctx.translate(nozzle.x, nozzle.y); ctx.rotate(nozzle.a);
     rrect(-22 * K, -17 * K, 34 * K, 34 * K, 9 * K, [255, 200, 50]); rrect(-22 * K, -17 * K, 34 * K, 34 * K, 9 * K, [200, 140, 20], 3 * K);
     poly([[10 * K, -13 * K], [46 * K, -8 * K], [46 * K, 8 * K], [10 * K, 13 * K]], [210, 214, 228]); rrect(42 * K, -10 * K, 8 * K, 20 * K, 3 * K, [150, 154, 170]);
@@ -489,7 +506,7 @@ function drawFireScene(now) {
   for (const d of drops) { ctx.globalAlpha = .5; seg(d.px, d.py, d.x, d.y, 12 * K * d.s, [90, 170, 255]); }
   for (const d of drops) { ctx.globalAlpha = .85; seg(d.px, d.py, d.x, d.y, 4 * K * d.s, [225, 245, 255]); }
   ctx.restore();
-  if (nozzle && grabbing) { const mx = nozzle.x + Math.cos(nozzle.a) * 52 * K, my = nozzle.y + Math.sin(nozzle.a) * 52 * K; for (let i = 0; i < 3; i++) circle(mx + rnd(-8, 8) * K, my + rnd(-8, 8) * K, rnd(6, 12) * K, WHITE, 0, .5); }
+  for (const nozzle of nzs) { const mx = nozzle.x + Math.cos(nozzle.a) * 52 * K, my = nozzle.y + Math.sin(nozzle.a) * 52 * K; for (let i = 0; i < 3; i++) circle(mx + rnd(-8, 8) * K, my + rnd(-8, 8) * K, rnd(6, 12) * K, WHITE, 0, .5); }
   // 안내
   if (doneT > 0) {
     const k = clamp((now - doneT - 800) / 500, 0, 1);
@@ -498,7 +515,7 @@ function drawFireScene(now) {
     const msg = '두 손을 모아서 호스를 잡아요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H - 70 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H - 69 * K, 30 * K, INK);
   }
   if (now - modeT < 2500) { const k = clamp((now - modeT) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H - 70 * K); ctx.scale(easeOut(k), easeOut(k)); outlined('불을 꺼 주세요!', 0, 0, 70 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); }
-  for (let i = 0; i < fires.length; i++) { const f = fires[i], x = W / 2 - (fires.length - 1) * 30 * K + i * 60 * K; if (f.out) { circle(x, 40 * K, 20 * K, WHITE); star5(x, 40 * K, 14 * K, [255, 206, 60]); } else drawFlame(x, 46 * K, 16 * K, now, 1, false, f.ph); }
+  for (let i = 0; i < fires.length; i++) { const f = fires[i], x = 300 * K + i * 52 * K; if (f.out) { circle(x, 40 * K, 20 * K, WHITE); star5(x, 40 * K, 14 * K, [255, 206, 60]); } else drawFlame(x, 46 * K, 16 * K, now, 1, false, f.ph); }
 }
 
 // ---------- 공통 ----------
@@ -534,7 +551,7 @@ function draw(now) {
   if (state !== 'play') { drawTitle(now); drawParts(now); return; }
   if (mode === 'drive') drawDrive(now); else drawFireScene(now);
   drawParts(now); drawTop(now);
-  if (!window.__fakePerson && now - seenT > 2000 && !(mode === 'fire' && mouseHose)) { const msg = '카메라 앞에 서 주세요'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H * .55 - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H * .55, 30 * K, INK); }
+  if (!(window.__fakePerson || window.__fakePeople) && now - seenT > 2000 && !(mode === 'fire' && mouseHose)) { const msg = '카메라 앞에 서 주세요'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H * .55 - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H * .55, 30 * K, INK); }
 }
 let last = performance.now();
 function frame(now) { const dt = Math.min(.1, (now - last) / 1000); last = now; update(now, dt); draw(now); requestAnimationFrame(frame); }
@@ -547,13 +564,13 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 async function goFullLandscape() { try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen(); } catch (e) {} try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {} }
 async function begin() {
   if (state === 'loading' || state === 'play') return;
-  Snd.init(); state = 'loading'; keepAwake(); if (!window.__fakePerson) goFullLandscape();
+  Snd.init(); state = 'loading'; keepAwake(); if (!(window.__fakePerson || window.__fakePeople)) goFullLandscape();
   try {
     loadMsg = '카메라를 켜는 중이에요...';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('insecure');
-    if (!window.__fakePerson || window.__withCam) await startCamera();
+    if (!(window.__fakePerson || window.__fakePeople) || window.__withCam) await startCamera();
   } catch (e) { state = 'error'; errMsg = (!window.isSecureContext || /^(content|file):/.test(location.protocol)) ? '카메라를 켤 수 없어요.\nhttps:// 주소로 열어야 카메라가 켜져요.' : '카메라를 켤 수 없어요.\n주소창 왼쪽 아이콘 → 권한에서 카메라를 "허용"해 주세요.'; return; }
-  try { loadMsg = '동작 인식을 준비하는 중이에요... (인터넷 필요)'; if (!window.__fakePerson) await loadModel(); }
+  try { loadMsg = '동작 인식을 준비하는 중이에요... (인터넷 필요)'; if (!(window.__fakePerson || window.__fakePeople)) await loadModel(); }
   catch (e) { console.error(e); state = 'error'; errMsg = '동작 인식을 불러오지 못했어요.\n인터넷이 연결되어 있는지 확인하고 다시 눌러 주세요.'; return; }
   state = 'play'; seenT = performance.now(); buildTrack(); startDrive(performance.now());
 }
@@ -568,10 +585,10 @@ cv.addEventListener('pointerdown', e => {
   if (mode === 'fire') mouseHose = [x, y];
 });
 cv.addEventListener('pointermove', e => { if (mouseHose) mouseHose = [e.clientX, e.clientY]; });
-addEventListener('pointerup', () => { if (mouseHose) { mouseHose = null; grabbing = false; } });
+addEventListener('pointerup', () => { if (mouseHose) { mouseHose = null; } });
 addEventListener('keydown', e => { Snd.init(); keys[e.key] = true; if (state !== 'play' && (e.key === 'Enter' || e.key === ' ')) begin(); if (state === 'play' && e.key === 'n') { if (mode === 'drive') { driveT = nextFireAt + 1; } else startDrive(performance.now()); } });
 addEventListener('keyup', e => { keys[e.key] = false; });
-window.__fire = () => ({ nozzle, state, mode, playerX: +playerX.toFixed(2), steer: +steer.toFixed(2), speed: +(speed / MAXSPD).toFixed(2), stars, badges, grabbing, fires: fires.map(f => +f.hp.toFixed(2)), out: fires.filter(f => f.out).length, sirenOn, arriveStop, hasCut, cutCover });
+window.__fire = () => ({ np: people.length, hoses: hoses.map(h => h.grabbing), nozzle, state, mode, playerX: +playerX.toFixed(2), steer: +steer.toFixed(2), speed: +(speed / MAXSPD).toFixed(2), stars, badges, grabbing, fires: fires.map(f => +f.hp.toFixed(2)), out: fires.filter(f => f.out).length, sirenOn, arriveStop, hasCut, cutCover });
 </script>
 </body>
 </html>
