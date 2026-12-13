@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>꼬마 소방관</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jua&display=swap" rel="stylesheet">
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#fdf3fa;-webkit-user-select:none;user-select:none}canvas{display:block;touch-action:none}#v{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<video id="v" playsinline muted autoplay></video>
+<script>
+// ============================================================
+// 꼬마 소방관 — 소방차 운전 → 불난 집 도착 → 호스로 불 끄기
+// ============================================================
+const MP_BASE = window.__MP_BASE || 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MP_MODEL = window.__MP_MODEL || 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), video = document.getElementById('v');
+let W = 0, H = 0, DPR = 1, K = 1;
+function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); K = Math.max(.5, Math.min(1.5, Math.min(W, H) / 720)); }
+addEventListener('resize', resize); resize();
+
+// ---------- 그리기 도우미 ----------
+const TAU = Math.PI * 2, INK = [104, 82, 140], WHITE = [255, 255, 255];
+const css = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a == null ? (c[3] == null ? 1 : c[3]) : a})`;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const FONT = '"Jua","Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif';
+function circle(x, y, r, c, lw, a) { ctx.beginPath(); ctx.arc(x, y, Math.max(.5, r), 0, TAU); if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = css(c, a); ctx.stroke(); } else { ctx.fillStyle = css(c, a); ctx.fill(); } }
+function ell(x, y, rx, ry, c, a) { ctx.beginPath(); ctx.ellipse(x, y, Math.max(.5, rx), Math.max(.5, ry), 0, 0, TAU); ctx.fillStyle = css(c, a); ctx.fill(); }
+function rrect(x, y, w, h, r, c, lw, a) { ctx.beginPath(); ctx.roundRect(x, y, w, h, Math.max(0, Math.min(r, w / 2, h / 2))); if (lw) { ctx.lineWidth = lw; ctx.strokeStyle = css(c, a); ctx.stroke(); } else { ctx.fillStyle = css(c, a); ctx.fill(); } }
+function seg(x1, y1, x2, y2, w, c, a) { ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineWidth = w; ctx.lineCap = 'round'; ctx.strokeStyle = css(c, a); ctx.stroke(); }
+function poly(pts, c, a) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = css(c, a); ctx.fill(); }
+function text(s, x, y, size, c, align, a) { ctx.font = `${Math.round(size)}px ${FONT}`; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = css(c, a); ctx.fillText(s, x, y); }
+function outlined(s, x, y, size, c, oc, ow) { ctx.font = `${Math.round(size)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = ow; ctx.strokeStyle = css(oc); ctx.strokeText(s, x, y); ctx.fillStyle = css(c); ctx.fillText(s, x, y); }
+function star5(x, y, r, c) { ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * .45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); } ctx.closePath(); ctx.fillStyle = css(c); ctx.fill(); }
+function heart(x, y, r, c) { ctx.beginPath(); ctx.moveTo(x, y + r * .9); ctx.bezierCurveTo(x - r * 1.6, y - r * .2, x - r * .6, y - r * 1.4, x, y - r * .45); ctx.bezierCurveTo(x + r * .6, y - r * 1.4, x + r * 1.6, y - r * .2, x, y + r * .9); ctx.fillStyle = css(c); ctx.fill(); }
+function face(x, y, r, happy) {
+  circle(x - r * .36, y - r * .05, r * .12, [58, 40, 62]); circle(x + r * .36, y - r * .05, r * .12, [58, 40, 62]);
+  circle(x - r * .55, y + r * .25, r * .14, [255, 140, 150], 0, .5); circle(x + r * .55, y + r * .25, r * .14, [255, 140, 150], 0, .5);
+  ctx.beginPath(); ctx.arc(x, y + r * .15, r * (happy ? .26 : .18), Math.PI * .15, Math.PI * .85); ctx.lineWidth = r * .09; ctx.lineCap = 'round'; ctx.strokeStyle = css([58, 40, 62]); ctx.stroke();
+}
+
+// ---------- 소리 ----------
+const Snd = {
+  ac: null, water: null, siren: null,
+  init() {
+    if (this.ac) { if (this.ac.state !== 'running') try { this.ac.resume(); } catch (e) {} return; }
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { this.ac = null; }
+  },
+  tone(f, st, dur, type, vol, f2) {
+    const ac = this.ac; if (!ac) return; const t0 = ac.currentTime + st, o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + .02); g.gain.exponentialRampToValueAtTime(.001, t0 + dur);
+    o.connect(g); g.connect(ac.destination); o.start(t0); o.stop(t0 + dur + .05);
+  },
+  noiseBuf() { if (this._nb) return this._nb; const ac = this.ac, b = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; return this._nb = b; },
+  setWater(on) {   // 물 뿌리는 소리 (계속)
+    const ac = this.ac; if (!ac) return;
+    if (!this.water) { const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = this.noiseBuf(); s.loop = true; f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = .7; g.gain.value = 0; s.connect(f); f.connect(g); g.connect(ac.destination); s.start(); this.water = g; }
+    this.water.gain.setTargetAtTime(on ? .18 : 0, ac.currentTime, .06);
+  },
+  setSiren(on) {   // 삐뽀삐뽀
+    const ac = this.ac; if (!ac) return;
+    if (!this.siren) { const o = ac.createOscillator(), l = ac.createOscillator(), lg = ac.createGain(), g = ac.createGain(); o.type = 'triangle'; o.frequency.value = 760; l.type = 'square'; l.frequency.value = 1.6; lg.gain.value = 130; l.connect(lg); lg.connect(o.frequency); g.gain.value = 0; o.connect(g); g.connect(ac.destination); o.start(); l.start(); this.siren = g; }
+    this.siren.gain.setTargetAtTime(on ? .09 : 0, ac.currentTime, .05);
+  },
+  steam() { const ac = this.ac; if (!ac) return; const s = ac.createBufferSource(), f = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime; s.buffer = this.noiseBuf(); f.type = 'highpass'; f.frequency.value = 2500; g.gain.setValueAtTime(.3, t); g.gain.exponentialRampToValueAtTime(.001, t + .7); s.connect(f); f.connect(g); g.connect(ac.destination); s.start(t); s.stop(t + .75); this.tone(880, .05, .2, 'sine', .15); this.tone(1320, .15, .25, 'sine', .12); },
+  coin() { this.tone(988, 0, .1, 'square', .07); this.tone(1319, .08, .25, 'square', .07); },
+  honk() { this.tone(330, 0, .25, 'sawtooth', .08); this.tone(415, 0, .25, 'sawtooth', .06); },
+  alarm() { for (let i = 0; i < 4; i++) { this.tone(880, i * .36, .16, 'square', .08); this.tone(660, i * .36 + .18, .16, 'square', .08); } },
+  win() { [523, 659, 784, 1047, 784, 1047, 1319].forEach((f, i) => this.tone(f, i * .11, .4, 'sine', .2)); },
+  pop() { this.tone(660, 0, .12, 'sine', .2); this.tone(990, .05, .12, 'sine', .14); },
+};
+
+// ---------- 카메라 / 인식 ----------
+let landmarker = null, lastVT = -1, person = null, maskOK = true, seenT = 0;
+const maskCv = document.createElement('canvas'), maskCtx = maskCv.getContext('2d');
+const cutCv = document.createElement('canvas'), cutCtx = cutCv.getContext('2d');
+let hasCut = false;
+async function startCamera() {
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 540 } }, audio: false });
+  video.srcObject = stream; await video.play();
+}
+async function loadModel() {
+  const mod = await import(MP_BASE + '/vision_bundle.mjs');
+  const fs = await mod.FilesetResolver.forVisionTasks(MP_BASE + '/wasm');
+  const mk = d => mod.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true, minPoseDetectionConfidence: .4, minPosePresenceConfidence: .4, minTrackingConfidence: .4 });
+  try { landmarker = await mk('GPU'); } catch (e) { landmarker = await mk('CPU'); }
+}
+function makeCutout(mask) {   // 아이 모습만 오려내기
+  const mw = mask.width, mh = mask.height, f = mask.getAsFloat32Array();
+  if (maskCv.width !== mw || maskCv.height !== mh) { maskCv.width = mw; maskCv.height = mh; }
+  const img = maskCtx.createImageData(mw, mh), d = img.data;
+  for (let i = 0, j = 3; i < f.length; i++, j += 4) { const a = f[i]; d[j] = a > .5 ? 255 : a > .3 ? (a - .3) * 1275 : 0; }
+  maskCtx.putImageData(img, 0, 0);
+  const vw = video.videoWidth, vh = video.videoHeight;
+  if (cutCv.width !== vw || cutCv.height !== vh) { cutCv.width = vw; cutCv.height = vh; }
+  cutCtx.globalCompositeOperation = 'copy'; cutCtx.filter = 'blur(2px)'; cutCtx.drawImage(maskCv, 0, 0, vw, vh); cutCtx.filter = 'none';
+  cutCtx.globalCompositeOperation = 'source-in'; cutCtx.drawImage(video, 0, 0, vw, vh); cutCtx.globalCompositeOperation = 'source-over';
+  hasCut = true;
+}
+function detect(now) {
+  if (window.__fakePerson) { person = window.__fakePerson(); if (person) seenT = now; return; }
+  if (!landmarker || video.readyState < 2 || video.currentTime === lastVT) return;
+  lastVT = video.currentTime;
+  let res; try { res = landmarker.detectForVideo(video, now); } catch (e) { return; }
+  const l = res.landmarks && res.landmarks[0];
+  if (l) {
+    person = { n: l.map(p => [1 - p.x, p.y]), vis: l.map(p => p.visibility == null ? 1 : p.visibility) };   // 거울처럼 좌우 반전
+    seenT = now;
+  } else person = null;
+  const m = res.segmentationMasks && res.segmentationMasks[0];
+  if (m) { if (maskOK && l) { try { makeCutout(m); } catch (e) { maskOK = false; hasCut = false; } } else hasCut = false; try { m.close(); } catch (e) {} }
+}
+const VA = () => (video.videoWidth && video.videoHeight) ? video.videoWidth / video.videoHeight : 16 / 9;
+// 아이 모습이 그려지는 자리
+function fireRect() { const a = VA(), cut = hasCut && maskOK, h = Math.min(cut ? H * .9 : H * .62, (cut ? W * .95 : W * .56) / a), w = h * a; return { x: (W - w) / 2, y: H - h, w, h }; }
+function pipRect() { const a = VA(), h = Math.min(H * .3, W * .24 / a), w = h * a; return { x: W - w - 16 * K, y: 80 * K, w, h }; }
+const P = (r, i) => [r.x + person.n[i][0] * r.w, r.y + person.n[i][1] * r.h];
+const vis = (...ids) => person && ids.every(i => person.vis[i] > .35);
+
+function drawPerson(r, round) {
+  ctx.save();
+  if (round) { ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 22 * K); ctx.clip(); ctx.fillStyle = '#fff'; ctx.fillRect(r.x, r.y, r.w, r.h); }
+  ctx.translate(r.x + r.w, r.y); ctx.scale(-1, 1);
+  if (!round && hasCut && maskOK) ctx.drawImage(cutCv, 0, 0, r.w, r.h);
+  else if (video.readyState >= 2) { if (!round) { ctx.beginPath(); ctx.roundRect(0, 0, r.w, r.h, 26 * K); ctx.clip(); } ctx.drawImage(video, 0, 0, r.w, r.h); }
+  ctx.restore();
+  if (round) rrect(r.x, r.y, r.w, r.h, 22 * K, WHITE, 5 * K);
+  if (person && vis(0, 7, 8)) drawHelmet(r);
+}
+function drawHelmet(r) {   // 소방관 모자
+  const n = P(r, 0), e1 = P(r, 7), e2 = P(r, 8), ew = Math.hypot(e1[0] - e2[0], e1[1] - e2[1]), s = Math.max(14, ew * 1.25);
+  const cx = (e1[0] + e2[0]) / 2, cy = Math.min(e1[1], e2[1]) - s * .42, tilt = Math.atan2(e2[1] - e1[1], e2[0] - e1[0]);
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(e2[0] > e1[0] ? tilt : tilt + Math.PI);
+  ell(0, s * .28, s * .95, s * .2, [196, 40, 50]);
+  ctx.beginPath(); ctx.ellipse(0, s * .22, s * .62, s * .62, 0, Math.PI, 0); ctx.closePath(); ctx.fillStyle = css([236, 60, 64]); ctx.fill();
+  rrect(-s * .06, -s * .4, s * .12, s * .6, s * .06, [255, 120, 110]);
+  ctx.beginPath(); ctx.ellipse(-s * .25, -s * .05, s * .14, s * .08, -.6, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.fill();
+  rrect(-s * .2, -s * .02, s * .4, s * .3, s * .07, [255, 214, 90]); star5(0, s * .13, s * .1, [236, 60, 64]);
+  ctx.restore();
+}
+
+// ---------- 게임 상태 ----------
+let state = 'title', errMsg = '', loadMsg = '', mode = 'drive', modeT = 0, badges = 0, parts = [];
+// 운전
+let truckX = 0, steer = 0, dist = 0, things = [], stars = 0, sirenOn = false, nextFireAt = 26, driveT = 0, arrivalP = 0, scenery = [];
+// 불 끄기
+let fires = [], drops = [], grabbing = false, grabT = 0, releaseT = 0, nozzle = null, aim = -Math.PI / 2, rescued = [], doneT = -1, houseKind = 0, mouseHose = null;
+
+function burst(x, y, n, cols, sp) { const t = performance.now(); for (let i = 0; i < n; i++) { const a = rnd(0, TAU), v = rnd(100, sp || 420) * K; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200 * K, t0: t, life: rnd(700, 1300), k: pick(['s', 'h', 'c']), col: pick(cols || [[255, 206, 60], [255, 150, 186], [120, 196, 250], [126, 214, 160]]), r: rnd(8, 16) * K }); } }
+function startDrive(now) { mode = 'drive'; modeT = now; driveT = 0; arrivalP = 0; nextFireAt = rnd(22, 30); things = []; Snd.setWater(false); Snd.honk(); }
+function startFire(now) {
+  mode = 'fire'; modeT = now; doneT = -1; rescued = []; drops = []; houseKind = (houseKind + 1) % 3;
+  const spots = [[.13, .32], [.87, .32], [.5, .06], [.12, .7], [.88, .7]];
+  const pickSpots = spots.slice().sort(() => Math.random() - .5).slice(0, 3);
+  fires = pickSpots.map(([fx, fy], i) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU) }));
+  sirenOn = false; Snd.setSiren(false); Snd.alarm();
+}
+
+// ---------- 업데이트 ----------
+function update(now, dt) {
+  for (const p of parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 600 * K * dt; } parts = parts.filter(p => now - p.t0 < p.life);
+  if (state !== 'play') return;
+  detect(now);
+  if (mode === 'drive') updateDrive(now, dt); else updateFire(now, dt);
+}
+function shoulderW() { return person ? Math.hypot((person.n[11][0] - person.n[12][0]) * VA(), person.n[11][1] - person.n[12][1]) : .2; }
+function updateDrive(now, dt) {
+  // 핸들: 두 손목을 잇는 선의 기울기, 손이 안 보이면 몸 위치로
+  let target = 0, wheel = false;
+  if (keys.ArrowLeft) target = -1; else if (keys.ArrowRight) target = 1;
+  else if (person) {
+    const a = VA(), sw = shoulderW();
+    if (vis(15, 16)) {
+      const w1 = person.n[15], w2 = person.n[16], dx = (w2[0] - w1[0]) * a, dy = w2[1] - w1[1], d = Math.hypot(dx, dy);
+      if (d < sw * 2.6 && Math.min(w1[1], w2[1]) < Math.max(person.n[23][1], person.n[24][1])) {
+        let ang = Math.atan2(dy, dx); if (dx < 0) ang = Math.atan2(-dy, -dx);
+        target = clamp(ang / .6, -1, 1); wheel = true;
+      }
+    }
+    if (!wheel && vis(11, 12)) target = clamp(((person.n[11][0] + person.n[12][0]) / 2 - .5) * 4, -1, 1);
+    // 손 하나를 머리 위로 → 사이렌
+    const up = vis(0) && ((vis(15) && person.n[15][1] < person.n[0][1] - sw * .4) || (vis(16) && person.n[16][1] < person.n[0][1] - sw * .4));
+    if (up !== sirenOn) { sirenOn = up; Snd.setSiren(up); }
+  }
+  steer = lerp(steer, target, Math.min(1, dt * 6));
+  truckX = lerp(truckX, steer * .8, Math.min(1, dt * 3));
+  const speed = arrivalP > 0 ? Math.max(0, 1 - arrivalP) : 1;
+  driveT += dt * speed; dist += dt * speed;
+  // 별, 길가 풍경
+  if (arrivalP === 0 && Math.random() < dt * 1.1) things.push({ lane: pick([-.6, 0, .6]), z: 1, k: 'star', got: false });
+  if (Math.random() < dt * 1.6) things.push({ lane: pick([-1.6, 1.6]) * rnd(1, 1.5), z: 1, k: pick(['tree', 'tree', 'house', 'bush']), col: pick([[255, 196, 120], [150, 200, 245], [255, 170, 196], [180, 226, 160]]) });
+  for (const t of things) {
+    t.z -= dt * .42 * speed;
+    if (t.k === 'star' && !t.got && t.z < .12 && t.z > 0 && Math.abs(t.lane - truckX) < .38) { t.got = true; stars++; Snd.coin(); const q = roadPt(t.lane, t.z); burst(q[0], q[1], 10, [[255, 214, 70], [255, 255, 255]]); }
+  }
+  things = things.filter(t => t.z > -.1 && !(t.got));
+  // 불난 집 도착
+  if (driveT > nextFireAt && arrivalP === 0) { arrivalP = .0001; Snd.alarm(); }
+  if (arrivalP > 0) { arrivalP = Math.min(1, arrivalP + dt / 3); if (arrivalP >= 1) startFire(now); }
+}
+function updateFire(now, dt) {
+  const r = fireRect();
+  // 호스 잡기: 두 손을 모으면 잡고, 벌리면 놓기
+  let tip = null, dir = null;
+  if (mouseHose) { tip = [W / 2, H * .72]; dir = Math.atan2(mouseHose[1] - tip[1], mouseHose[0] - tip[0]); grabbing = true; }
+  else if (person && vis(13, 14, 15, 16)) {
+    const sw = shoulderW(), w1 = person.n[15], w2 = person.n[16], a = VA(), d = Math.hypot((w1[0] - w2[0]) * a, w1[1] - w2[1]);
+    if (!grabbing && d < sw * .9) { if (!grabT) grabT = now; if (now - grabT > 150) { grabbing = true; Snd.pop(); } } else if (grabbing && d > sw * 1.5) { if (!releaseT) releaseT = now; if (now - releaseT > 350) grabbing = false; } else { grabT = 0; releaseT = 0; }
+    if (grabbing) {
+      const wm = [(P(r, 15)[0] + P(r, 16)[0]) / 2, (P(r, 15)[1] + P(r, 16)[1]) / 2], em = [(P(r, 13)[0] + P(r, 14)[0]) / 2, (P(r, 13)[1] + P(r, 14)[1]) / 2], sm = [(P(r, 11)[0] + P(r, 12)[0]) / 2, (P(r, 11)[1] + P(r, 12)[1]) / 2];
+      let vx = wm[0] - em[0], vy = wm[1] - em[1]; const swp = sw * r.h;
+      if (Math.hypot(vx, vy) < swp * .35) { vx = wm[0] - sm[0]; vy = wm[1] - sm[1]; }
+      dir = Math.hypot(vx, vy) < swp * .3 ? -Math.PI / 2 : Math.atan2(vy, vx);
+      tip = wm;
+    }
+  } else grabbing = false;
+  if (grabbing && dir != null) {
+    // 조준 도우미: 가까운 방향의 불 쪽으로 살짝 휘게
+    let best = null, bd = .7;
+    for (const f of fires) if (!f.out) { const fp0 = firePos(f), dd = Math.hypot(fp0[0] - tip[0], fp0[1] - tip[1]), fp = [fp0[0], fp0[1] - dd * dd * 130 * K / Math.pow(1220 * K, 2)], fa = Math.atan2(fp[1] - tip[1], fp[0] - tip[0]); let d = Math.abs(((fa - dir) % TAU + TAU * 1.5) % TAU - Math.PI); if (d < bd) { bd = d; best = fa; } }
+    if (best != null) dir = dir + (((best - dir) % TAU + TAU * 1.5) % TAU - Math.PI) * .6;
+    aim = aim + ((((dir - aim) % TAU) + TAU * 1.5) % TAU - Math.PI) * Math.min(1, dt * 12);
+    nozzle = { x: tip[0], y: tip[1], a: aim };
+    const L = 34 * K, nx = tip[0] + Math.cos(aim) * L, ny = tip[1] + Math.sin(aim) * L;
+    for (let i = 0; i < 4; i++) { const a = aim + rnd(-.05, .05), v = rnd(1150, 1300) * K; drops.push({ x: nx, y: ny, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0 }); }
+    Snd.setWater(true);
+  } else { nozzle = grabbing ? nozzle : null; Snd.setWater(false); }
+  for (const d of drops) {
+    d.t += dt; d.vy += 260 * K * dt; d.x += d.vx * dt; d.y += d.vy * dt;
+    for (const f of fires) if (!f.out) { const fp = firePos(f), fr = fireR(f); if (Math.hypot(d.x - fp[0], d.y - fp[1]) < fr * 1.4) { f.hp -= .0028; d.dead = true; if (Math.random() < .15) parts.push({ x: d.x, y: d.y, vx: rnd(-80, 80) * K, vy: rnd(-200, -60) * K, t0: now, life: 500, k: 'c', col: [190, 226, 255], r: 6 * K }); if (f.hp <= 0) { f.out = true; f.outT = now; Snd.steam(); burst(fp[0], fp[1], 18, [[230, 240, 255], [190, 226, 255], [255, 255, 255]], 260); } } }
+  }
+  drops = drops.filter(d => !d.dead && d.t < 1.6 && d.y < H + 40 && d.x > -40 && d.x < W + 40);
+  if (doneT < 0 && fires.every(f => f.out) && fires.length) { doneT = now; badges++; Snd.setWater(false); setTimeout(() => { Snd.win(); burst(W / 2, H * .3, 80); }, 900); }
+  if (doneT > 0 && now - doneT > 5200) { grabbing = false; startDrive(now); }
+}
+
+// ---------- 그리기: 운전 ----------
+const HOR = () => H * .34;
+function roadPt(lane, z) {   // 도로 위 위치 (lane: -1~1 도로 폭, z: 1 멀리 ~ 0 가까이)
+  const p = clamp(1 - z, 0, 1.2), hy = HOR(), y = hy + (H - hy) * Math.pow(p, 1.8), half = lerp(W * .04, W * .42, Math.pow(p, 1.8));
+  return [W / 2 + lane * half - truckX * half * .0, y, Math.pow(p, 1.8)];
+}
+function drawDrive(now) {
+  const hy = HOR(), sh = Math.sin(now / 300) * 0;
+  // 하늘
+  let g = ctx.createLinearGradient(0, 0, 0, hy); g.addColorStop(0, '#9fd8ff'); g.addColorStop(1, '#e2f4ff'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, hy);
+  for (let i = 0; i < 5; i++) { const cx = ((i * 337 - dist * 20) % (W + 300) + W + 300) % (W + 300) - 150, cy = hy * (.2 + (i % 3) * .2); ell(cx, cy, 70 * K, 24 * K, WHITE, .9); ell(cx + 40 * K, cy - 12 * K, 44 * K, 26 * K, WHITE, .9); }
+  ell(W * .5, hy + 8 * K, W * .7, 40 * K, [170, 220, 150]);
+  // 땅
+  g = ctx.createLinearGradient(0, hy, 0, H); g.addColorStop(0, '#bfe6a8'); g.addColorStop(1, '#8fd17a'); ctx.fillStyle = g; ctx.fillRect(0, hy, W, H - hy);
+  // 도로
+  const a = roadPt(-1, 1), b = roadPt(1, 1), c = roadPt(1, -.05), d = roadPt(-1, -.05);
+  poly([a, b, c, d], [150, 150, 170]); poly([roadPt(-1.08, 1), roadPt(-1, 1), roadPt(-1, -.05), roadPt(-1.08, -.05)], WHITE); poly([roadPt(1, 1), roadPt(1.08, 1), roadPt(1.08, -.05), roadPt(1, -.05)], WHITE);
+  for (let i = 0; i < 14; i++) { const z0 = ((i / 14 - dist * .42) % 1 + 1) % 1, z1 = z0 - .035; if (z1 < 0) continue; for (const ln of [-.33, .33]) poly([roadPt(ln - .015, z0), roadPt(ln + .015, z0), roadPt(ln + .02, z1), roadPt(ln - .02, z1)], [255, 240, 170]); }
+  // 불난 집 (도착 중)
+  if (arrivalP > 0) { const q = roadPt(0, 1 - arrivalP * .75), s = .25 + q[2] * 1.4; drawHouse(q[0], q[1] - 20 * K * s, 120 * K * s, now, true); }
+  // 길가 + 별 (먼 것부터)
+  things.sort((p, q) => q.z - p.z);
+  for (const t of things) {
+    const q = roadPt(t.lane, t.z), s = .15 + q[2] * 1.1;
+    if (t.k === 'star') { const bob = Math.sin(now / 200 + t.lane) * 6 * K * s; ell(q[0], q[1], 26 * K * s, 8 * K * s, [0, 0, 0], .1); star5(q[0], q[1] - 40 * K * s + bob, 30 * K * s, [255, 210, 60]); }
+    else if (t.k === 'tree') { rrect(q[0] - 8 * K * s, q[1] - 60 * K * s, 16 * K * s, 60 * K * s, 4, [170, 120, 90]); circle(q[0], q[1] - 90 * K * s, 46 * K * s, [110, 190, 110]); circle(q[0] - 24 * K * s, q[1] - 72 * K * s, 30 * K * s, [130, 205, 120]); }
+    else if (t.k === 'bush') { circle(q[0], q[1] - 18 * K * s, 30 * K * s, [120, 200, 120]); circle(q[0] + 24 * K * s, q[1] - 12 * K * s, 22 * K * s, [140, 214, 130]); }
+    else { const w = 90 * K * s; rrect(q[0] - w / 2, q[1] - w * .8, w, w * .8, 6 * K * s, t.col); poly([[q[0] - w * .6, q[1] - w * .78], [q[0] + w * .6, q[1] - w * .78], [q[0], q[1] - w * 1.3]], [236, 110, 100]); rrect(q[0] - w * .12, q[1] - w * .38, w * .24, w * .38, 4, [170, 120, 90]); }
+  }
+  // 소방차
+  drawTruck(W / 2 + truckX * W * .42, H - 40 * K, Math.min(W, H * 1.6) / 900, steer, now);
+  // 핸들 표시
+  const wr = 52 * K, wx = W - wr - 24 * K, wy = H - wr - 24 * K;
+  ctx.save(); ctx.translate(wx, wy); ctx.rotate(steer * .9); circle(0, 0, wr, [70, 70, 90], 12 * K); circle(0, 0, wr * .28, [70, 70, 90]); seg(-wr, 0, wr, 0, 10 * K, [70, 70, 90]); seg(0, 0, 0, wr, 10 * K, [70, 70, 90]); circle(0, -wr, 7 * K, [255, 90, 90]); ctx.restore();
+  // 카메라 작은 창
+  drawPerson(pipRect(), true);
+  if (arrivalP > .15) { const k = Math.min(1, (arrivalP - .15) * 4); ctx.save(); ctx.globalAlpha = k; outlined('불이야! 출동!', W / 2, H * .2, 80 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); }
+  else if (now - modeT < 4000) { const msg = '두 손으로 핸들을 잡고 기울여요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, 96 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .9); text(msg, W / 2, 97 * K, 30 * K, INK); }
+}
+function drawTruck(x, y, s, st, now) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.rotate(st * .06);
+  const bob = Math.sin(now / 90) * 1.5;
+  ell(0, 6, 170, 22, [0, 0, 0], .15);
+  for (const sx of [-1, 1]) rrect(sx * 118 - 26, -40, 52, 60, 14, [60, 60, 80]);
+  ctx.translate(0, bob);
+  rrect(-150, -190, 300, 170, 26, [236, 60, 64]);
+  rrect(-150, -60, 300, 40, 12, [200, 40, 50]);
+  rrect(-110, -170, 220, 70, 16, [200, 236, 255]); rrect(-110, -170, 220, 70, 16, WHITE, 5);
+  rrect(-140, -205, 280, 22, 10, [210, 210, 225]); for (let i = -4; i <= 4; i++) rrect(i * 30 - 4, -212, 8, 36, 3, [240, 240, 250]);
+  const on = sirenOn ? (Math.floor(now / 200) % 2) : -1;
+  rrect(-70, -232, 56, 26, 10, on === 0 ? [255, 70, 70] : [230, 140, 140]); rrect(14, -232, 56, 26, 10, on === 1 ? [90, 150, 255] : [150, 180, 230]);
+  if (on >= 0) { circle(on === 0 ? -42 : 42, -219, 50, on === 0 ? [255, 80, 80] : [90, 150, 255], 0, .25); }
+  for (const sx of [-1, 1]) { circle(sx * 118, -48, 18, [255, 240, 170]); circle(sx * 118, -48, 18, WHITE, 4); }
+  rrect(-40, -54, 80, 26, 8, [255, 214, 90]); text('119', 0, -40, 22, [200, 40, 50]);
+  ctx.restore();
+}
+function drawHouse(cx, by, w, now, burning) {   // by: 집 바닥
+  const h = w * .8;
+  rrect(cx - w / 2, by - h, w, h, w * .05, [255, 226, 190]);
+  poly([[cx - w * .62, by - h + 2], [cx + w * .62, by - h + 2], [cx, by - h - w * .55]], [236, 110, 100]);
+  rrect(cx - w * .1, by - h * .45, w * .2, h * .45, w * .03, [170, 120, 90]);
+  for (const sx of [-1, 1]) rrect(cx + sx * w * .3 - w * .1, by - h * .78, w * .2, w * .18, w * .03, [150, 200, 245]);
+  if (burning) for (const [fx, fy] of [[-.3, -.7], [.3, -.7], [0, -1.15]]) drawFlame(cx + fx * w, by + fy * h, w * .14, now, 1, false);
+}
+
+// ---------- 그리기: 불 끄기 ----------
+function firePos(f) { return [f.fx * W, (f.fy * .8 + .06) * H]; }
+function fireR(f) { return Math.min(W, H) * .1 * (.45 + .55 * Math.max(0, f.hp)); }
+function drawFlame(x, y, r, now, life, faceOn, ph) {
+  const t = now / 120 + (ph || 0), wob = Math.sin(t) * .08, wob2 = Math.cos(t * 1.3) * .06;
+  const shape = (s, c) => { ctx.beginPath(); ctx.moveTo(x, y - r * 1.55 * s); ctx.bezierCurveTo(x + r * (.55 + wob) * s, y - r * .9 * s, x + r * 1.05 * s, y - r * .2 * s, x + r * .9 * s, y + r * .35 * s); ctx.bezierCurveTo(x + r * .75 * s, y + r * .95 * s, x - r * .75 * s, y + r * .95 * s, x - r * .9 * s, y + r * .35 * s); ctx.bezierCurveTo(x - r * 1.05 * s, y - r * .2 * s, x - r * (.55 - wob2) * s, y - r * .9 * s, x, y - r * 1.55 * s); ctx.fillStyle = css(c); ctx.fill(); };
+  shape(1.1, [255, 120, 80]); shape(.85, [255, 170, 70]); shape(.55, [255, 226, 110]);
+  if (faceOn) face(x, y + r * .25, r * .55, false);
+}
+function drawAnimal(k, x, y, r, now) {   // 구조된 동물 친구
+  const bob = Math.sin(now / 180) * r * .08, col = { cat: [255, 196, 120], dog: [214, 170, 130], bunny: [255, 255, 255], chick: [255, 226, 90] }[k];
+  ctx.save(); ctx.translate(x, y + bob);
+  if (k === 'cat') for (const s of [-1, 1]) poly([[s * r * .85, -r * .3], [s * r * .75, -r * 1.05], [s * r * .25, -r * .75]], col);
+  if (k === 'dog') for (const s of [-1, 1]) ell(s * r * .85, -r * .1, r * .3, r * .55, [170, 120, 90]);
+  if (k === 'bunny') for (const s of [-1, 1]) { ell(s * r * .35, -r * 1.05, r * .2, r * .55, col); ell(s * r * .35, -r * 1.0, r * .1, r * .4, [255, 190, 210]); }
+  circle(0, 0, r, col); circle(0, 0, r, [255, 255, 255], 3 * K, .8);
+  if (k === 'chick') poly([[-r * .2, r * .05], [r * .2, r * .05], [0, r * .3]], [255, 150, 60]);
+  face(0, 0, r * .8, true);
+  ctx.restore();
+}
+function drawFireScene(now) {
+  // 배경: 집 벽
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#ffe9d6'); g.addColorStop(1, '#ffd9c2'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const wallC = [[255, 226, 190], [214, 236, 255], [236, 222, 255]][houseKind];
+  rrect(W * .02, H * .12, W * .96, H * .9, 30 * K, wallC);
+  poly([[-W * .02, H * .14], [W * 1.02, H * .14], [W * .5, -H * .12]], [236, 110, 100]);
+  for (let i = 0; i < 8; i++) seg(W * .02, H * (.3 + i * .09), W * .98, H * (.3 + i * .09), 2 * K, [0, 0, 0], .04);
+  for (const f of fires) { const [x, y] = firePos(f), wr = Math.min(W, H) * .13; if (f.fy > .2) { rrect(x - wr, y - wr * .8, wr * 2, wr * 1.6, 14 * K, [150, 200, 245]); rrect(x - wr, y - wr * .8, wr * 2, wr * 1.6, 14 * K, WHITE, 8 * K); seg(x, y - wr * .8, x, y + wr * .8, 6 * K, WHITE); } }
+  const r = fireRect();
+  drawPerson(r, false);
+  // 불 + 동물 (아이 앞에)
+  for (const f of fires) {
+    const [x, y] = firePos(f), wr = Math.min(W, H) * .13;
+    if (!f.out) {
+      for (let i = 0; i < 3; i++) { const t = (now / 1400 + i / 3 + f.ph) % 1; circle(x + Math.sin(t * 6 + i) * 14 * K, y - fireR(f) * 1.4 - t * 120 * K, (14 + t * 26) * K, [150, 140, 150], 0, .35 * (1 - t)); }
+      drawFlame(x, y, fireR(f), now, f.hp, true, f.ph);
+    } else {
+      const k = clamp((now - f.outT) / 600, 0, 1);
+      for (let i = 0; i < 4; i++) { const t = ((now - f.outT) / 1600 + i / 4) % 1; circle(x + (i - 1.5) * 18 * K, y - t * 140 * K, (16 + t * 22) * K, [255, 255, 255], 0, .5 * (1 - t) * (1 - clamp((now - f.outT - 3000) / 1500, 0, 1))); }
+      drawAnimal(f.animal, x, y + (1 - easeOut(k)) * 40 * K, wr * .55 * easeOut(k), now);
+      if (now - f.outT < 2000) outlined('고마워요!', x, y - wr * 1.25, 30 * K, [255, 120, 150], WHITE, 7 * K);
+    }
+  }
+  // 호스 + 물
+  if (nozzle && grabbing) {
+    const hx = W * .5 + (nozzle.x - W * .5) * .2, hy0 = H + 30 * K;
+    ctx.beginPath(); ctx.moveTo(hx, hy0); ctx.bezierCurveTo(hx, H * .9, nozzle.x - Math.cos(nozzle.a) * 160 * K, nozzle.y - Math.sin(nozzle.a) * 160 * K + 60 * K, nozzle.x, nozzle.y);
+    ctx.lineWidth = 26 * K; ctx.lineCap = 'round'; ctx.strokeStyle = css([200, 40, 50]); ctx.stroke(); ctx.lineWidth = 14 * K; ctx.strokeStyle = css([236, 70, 70]); ctx.stroke();
+    ctx.save(); ctx.translate(nozzle.x, nozzle.y); ctx.rotate(nozzle.a);
+    rrect(-14 * K, -16 * K, 30 * K, 32 * K, 8 * K, [255, 200, 60]); rrect(14 * K, -11 * K, 26 * K, 22 * K, 6 * K, [200, 200, 215]); rrect(36 * K, -14 * K, 8 * K, 28 * K, 4 * K, [160, 160, 180]);
+    ctx.restore();
+  }
+  ctx.save(); for (const d of drops) { const a = Math.atan2(d.vy, d.vx); ctx.globalAlpha = .75; ctx.beginPath(); ctx.ellipse(d.x, d.y, 9 * K, 5 * K, a, 0, TAU); ctx.fillStyle = css([110, 180, 255]); ctx.fill(); } ctx.restore();
+  // 안내
+  const left = fires.filter(f => !f.out).length;
+  if (doneT > 0) {
+    const k = clamp((now - doneT - 800) / 500, 0, 1);
+    if (k > 0) { ctx.save(); ctx.translate(W / 2, 150 * K); ctx.scale(easeOut(k), easeOut(k)); circle(0, 0, 70 * K, [255, 214, 90]); circle(0, 0, 70 * K, WHITE, 8 * K); star5(0, -6 * K, 40 * K, [236, 60, 64]); text('119', 0, 34 * K, 22 * K, [200, 40, 50]); ctx.restore(); outlined('멋진 소방관이에요!', W / 2, H - 60 * K, 54 * K, [255, 120, 80], WHITE, 12 * K); }
+  } else if (!grabbing && now - modeT > 2500 && doneT < 0) {
+    const msg = '두 손을 모아서 호스를 잡아요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H - 70 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H - 69 * K, 30 * K, INK);
+  }
+  if (now - modeT < 2500) { const k = clamp((now - modeT) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H - 70 * K); ctx.scale(easeOut(k), easeOut(k)); outlined('불을 꺼 주세요!', 0, 0, 70 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); }
+  for (let i = 0; i < fires.length; i++) { const f = fires[i], x = W / 2 - (fires.length - 1) * 30 * K + i * 60 * K; if (f.out) circle(x, 40 * K, 22 * K, [150, 200, 245]); else drawFlame(x, 46 * K, 16 * K, now, 1, false, f.ph); }
+}
+
+// ---------- 공통 화면 ----------
+function drawTop(now) {
+  const r = 30 * K, ty = 14 * K + r, bx = W - r - 16 * K;
+  btn.full = { x: bx, y: ty, r }; circle(bx, ty, r, WHITE, 0, .92); circle(bx, ty, r, [184, 150, 245], 4 * K);
+  ctx.save(); ctx.translate(bx, ty); ctx.scale(K, K); for (const [dx, dy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { ctx.beginPath(); ctx.moveTo(dx * 12, dy * 4); ctx.lineTo(dx * 12, dy * 12); ctx.lineTo(dx * 4, dy * 12); ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.strokeStyle = css(INK); ctx.stroke(); } ctx.restore();
+  const hx = bx - r * 2 - 16 * K; btn.home = { x: hx, y: ty, r }; circle(hx, ty, r, WHITE, 0, .92); circle(hx, ty, r, [126, 214, 160], 4 * K);
+  ctx.save(); ctx.translate(hx, ty); ctx.scale(K, K); poly([[-14, 0], [0, -13], [14, 0]], INK); rrect(-10, -1, 20, 14, 3, INK); ctx.restore();
+  // 배지, 별
+  const sx = 20 * K; circle(sx + 22 * K, ty, 22 * K, [255, 214, 90]); star5(sx + 22 * K, ty, 13 * K, [236, 60, 64]); text('× ' + badges, sx + 52 * K, ty + 2, 30 * K, INK, 'left');
+  star5(sx + 140 * K, ty, 20 * K, [255, 206, 60]); text('× ' + stars, sx + 166 * K, ty + 2, 30 * K, INK, 'left');
+}
+function drawBg(now) {
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#ffe7e0'); g.addColorStop(1, '#fff6e6'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+}
+function drawTitle(now) {
+  drawBg(now);
+  outlined('꼬마 소방관', W / 2, H * .16, Math.min(110 * K, W / 8), [236, 70, 70], WHITE, 16 * K);
+  drawTruck(W / 2, H * .62, Math.min(W, H * 1.6) / 1100, Math.sin(now / 500) * .4, now);
+  drawFlame(W * .2, H * .5, 50 * K, now, 1, true, 0); drawFlame(W * .8, H * .5, 50 * K, now, 1, true, 2);
+  const by = H * .85, bw = Math.min(360 * K, W * .6), bh = 96 * K; btn.start = { x: W / 2 - bw / 2, y: by - bh / 2, w: bw, h: bh };
+  const pul = 1 + Math.sin(now / 300) * .03;
+  ctx.save(); ctx.translate(W / 2, by); ctx.scale(pul, pul); rrect(-bw / 2, -bh / 2, bw, bh, bh / 2, [236, 70, 70]); rrect(-bw / 2, -bh / 2, bw, bh, bh / 2, WHITE, 6 * K); text('출동!', 0, 2, 54 * K, WHITE); ctx.restore();
+  if (state === 'loading') { const lw = Math.min(W * .92, 620 * K); rrect(W / 2 - lw / 2, H * .3 - 32 * K, lw, 64 * K, 32 * K, WHITE, 0, .95); text(loadMsg, W / 2, H * .3, 26 * K, INK); }
+  if (state === 'error') { const lines = errMsg.split('\n'), lh = 38 * K, bw2 = Math.min(W * .94, 860 * K), y0 = H * .3 - lines.length * lh / 2; rrect(W / 2 - bw2 / 2, y0 - lh, bw2, lh * (lines.length + 1), 24 * K, WHITE, 0, .96); lines.forEach((l, i) => text(l, W / 2, y0 + i * lh, 26 * K, [200, 80, 110])); }
+}
+function drawParts(now) { for (const p of parts) { const a = clamp(1 - (now - p.t0) / p.life, 0, 1); ctx.save(); ctx.globalAlpha = Math.min(1, a * 1.6); if (p.k === 's') star5(p.x, p.y, p.r, p.col); else if (p.k === 'h') heart(p.x, p.y, p.r * .8, p.col); else circle(p.x, p.y, p.r * .5, p.col); ctx.restore(); } }
+function draw(now) {
+  if (state !== 'play') { drawTitle(now); drawParts(now); return; }
+  if (mode === 'drive') drawDrive(now); else drawFireScene(now);
+  drawParts(now); drawTop(now);
+  if (!window.__fakePerson && now - seenT > 2000 && !(mode === 'fire' && mouseHose)) { const msg = '카메라 앞에 서 주세요'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H * .62 - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H * .62, 30 * K, INK); }
+}
+let last = performance.now();
+function frame(now) { const dt = Math.min(.1, (now - last) / 1000); last = now; update(now, dt); draw(now); requestAnimationFrame(frame); }
+requestAnimationFrame(frame);
+
+// ---------- 시작 / 입력 ----------
+const btn = {}, keys = {};
+let wake = null;
+async function keepAwake() { try { if ('wakeLock' in navigator && !wake) { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; }); } } catch (e) {} }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && state === 'play') keepAwake(); else { Snd.setWater(false); Snd.setSiren(false); } });
+async function goFullLandscape() { try { const el = document.documentElement; if (!document.fullscreenElement && el.requestFullscreen) await el.requestFullscreen(); } catch (e) {} try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {} }
+async function begin() {
+  if (state === 'loading' || state === 'play') return;
+  Snd.init(); state = 'loading'; keepAwake(); if (!window.__fakePerson) goFullLandscape();
+  try {
+    loadMsg = '카메라를 켜는 중이에요...';
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('insecure');
+    if (!window.__fakePerson || window.__withCam) await startCamera();
+  } catch (e) { state = 'error'; errMsg = (!window.isSecureContext || /^(content|file):/.test(location.protocol)) ? '카메라를 켤 수 없어요.\nhttps:// 주소로 열어야 카메라가 켜져요.' : '카메라를 켤 수 없어요.\n주소창 왼쪽 아이콘 → 권한에서 카메라를 "허용"해 주세요.'; return; }
+  try { loadMsg = '동작 인식을 준비하는 중이에요... (인터넷 필요)'; if (!window.__fakePerson) await loadModel(); }
+  catch (e) { console.error(e); state = 'error'; errMsg = '동작 인식을 불러오지 못했어요.\n인터넷이 연결되어 있는지 확인하고 다시 눌러 주세요.'; return; }
+  state = 'play'; seenT = performance.now(); startDrive(performance.now());
+}
+const inC = (b, x, y) => b && Math.hypot(x - b.x, y - b.y) < b.r + 8;
+const inR = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+function toggleFull() { const d = document, el = d.documentElement; try { if (d.fullscreenElement) d.exitFullscreen(); else el.requestFullscreen(); } catch (e) {} }
+cv.addEventListener('pointerdown', e => {
+  Snd.init(); const x = e.clientX, y = e.clientY;
+  if (state !== 'play') { if (inR(btn.start, x, y) || state === 'error') begin(); return; }
+  if (inC(btn.full, x, y)) { toggleFull(); return; }
+  if (inC(btn.home, x, y)) { Snd.setWater(false); Snd.setSiren(false); location.href = './'; return; }
+  if (mode === 'fire') mouseHose = [x, y];   // 어른용: 화면을 눌러도 물을 뿌릴 수 있어요
+});
+cv.addEventListener('pointermove', e => { if (mouseHose) mouseHose = [e.clientX, e.clientY]; });
+addEventListener('pointerup', () => { if (mouseHose) { mouseHose = null; grabbing = false; } });
+addEventListener('keydown', e => { Snd.init(); keys[e.key] = true; if (state !== 'play' && (e.key === 'Enter' || e.key === ' ')) begin(); if (state === 'play' && e.key === 'n') { if (mode === 'drive') startFire(performance.now()); else startDrive(performance.now()); } });
+addEventListener('keyup', e => { keys[e.key] = false; });
+window.__fire = () => ({ nozzle, state, mode, truckX, steer, stars, badges, grabbing, fires: fires.map(f => +f.hp.toFixed(2)), out: fires.filter(f => f.out).length, sirenOn, arrivalP, drops: drops.length, hasCut });
+</script>
+</body>
+</html>
