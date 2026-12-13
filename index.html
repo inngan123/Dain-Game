@@ -89,13 +89,13 @@ const sayLetter = ch => Clips.play('L_' + ch.toUpperCase());
 // 순서: [화면왼쪽 윗팔, 화면왼쪽 아랫팔, 화면오른쪽 윗팔, 화면오른쪽 아랫팔, 화면왼쪽 허벅지, 화면오른쪽 허벅지]  (null = 상관없음)
 const TOG = [92, 88], APART = [112, 68];
 const POSES = {
-  A: [-115, -40, -65, -140, ...APART],       // 손을 머리 위에서 모으고 다리 벌리기
+  A: [-62, -62, -118, -118, ...APART],       // 쭉 뻗은 두 팔을 머리 위에서 모으고 다리 벌리기 (뾰족 지붕)
   b: [-90, -90, 45, 135, null, null],         // 한 팔 위로 + 반대 손 허리에
-  C: [-115, -35, 80, 80, null, null],         // 한 팔을 머리 위로 둥글게
+  C: [-110, -20, 88, 88, null, null],         // 한 팔을 머리 위로 둥글게
   d: [135, 45, -90, -90, null, null],         // b 반대
-  e: [-115, -35, 0, 0, null, null],           // 한 팔 둥글게 + 반대 팔 옆으로
+  e: [-110, -20, 0, 0, null, null],           // 한 팔 둥글게 + 반대 팔 옆으로
   F: [-90, -90, 0, 0, ...TOG],                // 한 팔 위 + 한 팔 옆
-  G: [-115, -35, 100, 180, null, null],       // 한 팔 둥글게 + 반대 손 배에
+  G: [-110, -20, 100, 180, null, null],       // 한 팔 둥글게 + 반대 손 배에
   H: [-90, -90, -90, -90, ...APART],          // 두 팔 위로 + 다리 벌리기
   I: [-90, -90, -90, -90, ...TOG],            // 두 팔 위로 쭉
   J: [135, 135, -90, -90, null, null],        // 한 팔 위 + 반대 팔 아래 비스듬히
@@ -142,6 +142,15 @@ function drawFig(cx, cy, u, ang, col, opts) {
   ctx.beginPath(); ctx.arc(hx, hy + hr * .28, hr * .22, Math.PI * .15, Math.PI * .85); ctx.lineWidth = hr * .09; ctx.strokeStyle = css([58, 40, 62]); ctx.stroke();
 }
 
+function figBox(cx, cy, u, ang) {   // 인형이 차지하는 범위
+  const a = ang.map((v, i) => v == null ? DEF[i] : v), rad = d => d * Math.PI / 180, P = (p, d, l) => [p[0] + Math.cos(rad(d)) * l, p[1] + Math.sin(rad(d)) * l];
+  const sh = [[cx - .55 * u, cy - 1.55 * u], [cx + .55 * u, cy - 1.55 * u]], hp = [[cx - .32 * u, cy], [cx + .32 * u, cy]], pts = [[cx - .62 * u, cy - 3.04 * u], [cx + .62 * u, cy - 3.04 * u]];
+  for (const [i, s] of [[0, sh[0]], [2, sh[1]]]) { const e = P(s, a[i], .95 * u); pts.push(e, P(e, a[i + 1], .85 * u)); }
+  for (const [i, h] of [[4, hp[0]], [5, hp[1]]]) { const k = P(h, a[i], 1.05 * u); pts.push(k, P(k, a[i], u)); }
+  const pad = .25 * u, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  return { x0: Math.min(...xs) - pad, x1: Math.max(...xs) + pad, y0: Math.min(...ys) - pad, y1: Math.max(...ys) + pad };
+}
+
 // ---------- 자세 비교 ----------
 const LM = { Ls: [11, 13, 15], Rs: [12, 14, 16], Lh: [23, 25], Rh: [24, 26] };
 const angOf = (p, q) => Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI;
@@ -149,7 +158,7 @@ const adiff = (a, b) => { let d = Math.abs(a - b) % 360; return d > 180 ? 360 - 
 let easy = true;
 function measure(pts, vis) {
   // 6개 부위 각도 (안 보이면 null)
-  const ok = (...ids) => ids.every(i => vis[i] > .45);
+  const ok = (...ids) => ids.every(i => vis[i] > .35);
   const out = [null, null, null, null, null, null];
   if (ok(11, 13)) out[0] = angOf(pts[11], pts[13]); if (ok(13, 15)) out[1] = angOf(pts[13], pts[15]);
   if (ok(12, 14)) out[2] = angOf(pts[12], pts[14]); if (ok(14, 16)) out[3] = angOf(pts[14], pts[16]);
@@ -161,6 +170,7 @@ function scorePose(m, tgt, relax) {
   for (let i = 0; i < 6; i++) {
     if (tgt[i] == null) continue;
     const leg = i >= 4;
+    if (m[i] == null && (i === 1 || i === 3) && m[i - 1] != null) continue;   // 손목만 안 보이면 윗팔로 판정
     if (m[i] == null) { if (leg) continue; per[i] = 0; sum += 0; n++; mn = 0; continue; }   // 다리가 안 보이면 다리는 봐주기
     const free = (leg ? 14 : 28) + (easy ? 10 : 0) + relax, d = adiff(m[i], tgt[i]);
     const s = clamp(1 - (d - free) / 40, 0, 1); per[i] = s; sum += s; n++; mn = Math.min(mn, s);
@@ -180,9 +190,9 @@ async function loadModel() {
   const mk = d => mod.PoseLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: MP_MODEL, delegate: d }, runningMode: 'VIDEO', numPoses: 2, minPoseDetectionConfidence: .4, minPosePresenceConfidence: .4, minTrackingConfidence: .4 });
   try { landmarker = await mk('GPU'); } catch (e) { landmarker = await mk('CPU'); }
 }
-function videoRect() {
-  const vw = video.videoWidth || 1280, vh = video.videoHeight || 720, s = Math.max(W / vw, H / vh);
-  return { x: (W - vw * s) / 2, y: (H - vh * s) / 2, w: vw * s, h: vh * s };
+function videoRect() {   // 카메라 화면 전체가 보이게 (잘리지 않게) 카메라 칸 안에 맞춤
+  const c = layout().cam, vw = video.videoWidth || 1280, vh = video.videoHeight || 720, s = Math.min(c.w / vw, c.h / vh);
+  return { x: c.x + (c.w - vw * s) / 2, y: c.y + (c.h - vh * s) / 2, w: vw * s, h: vh * s };
 }
 function detect(now) {
   if (window.__fakePeople) { people = window.__fakePeople(); return; }
@@ -234,9 +244,15 @@ function update(now, dt) {
 
 // ---------- 화면 배치 ----------
 function layout() {
-  const land = W >= H;
-  if (land) { const top = 104 * K, cw = Math.min(W * .34, (H - top - 24 * K) * .95), ch = H - top - 24 * K; return { land, card: { x: 24 * K, y: top, w: cw, h: ch } }; }
-  const ch = Math.min(H * .42, W * 1.05); return { land, card: { x: 20, y: 150 * K, w: W - 40, h: ch } };
+  const land = W >= H, TB = 82 * K, M = 16 * K, MH = 52 * K;
+  if (land) {
+    const ch = H - TB - M, cw = Math.min(W * .3, ch * .78), card = { x: M, y: TB, w: cw, h: ch };
+    const cx = card.x + cw + M, cam = { x: cx, y: TB, w: W - cx - M, h: H - TB - M - MH - 10 * K };
+    return { land, card, cam, meter: { x: cam.x, y: H - M - MH / 2, w: cam.w } };
+  }
+  const card = { x: M, y: TB, w: W - 2 * M, h: Math.min(H * .27, W * .7) }, cy = card.y + card.h + 12 * K;
+  const cam = { x: M, y: cy, w: W - 2 * M, h: H - cy - M - MH - 10 * K };
+  return { land, card, cam, meter: { x: cam.x, y: H - M - MH / 2, w: cam.w } };
 }
 const btn = { spk: null, next: null, full: null, mode: null };
 
@@ -245,10 +261,14 @@ function drawBg(now) {
   for (let i = 0; i < 14; i++) { const x = (i * 263 + 40) % W, y = (i * 151 + Math.sin(now / 1500 + i) * 10 + 60) % H; if (i % 2) heart(x, y, 9, [255, 200, 220]); else star5(x, y, 11, [255, 226, 150]); }
 }
 function drawCamera() {
+  drawBg(performance.now());
+  const c = layout().cam, r = videoRect(), rad = 28 * K;
+  rrect(c.x, c.y, c.w, c.h, rad, [255, 255, 255], 0, .55);
   if (video.readyState >= 2) {
-    const r = videoRect(); ctx.save(); ctx.translate(r.x + r.w, r.y); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, r.w, r.h); ctx.restore();
-    ctx.fillStyle = 'rgba(255,248,252,0.28)'; ctx.fillRect(0, 0, W, H);
-  } else drawBg(performance.now());
+    ctx.save(); ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, rad); ctx.clip();
+    ctx.translate(r.x + r.w, r.y); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, r.w, r.h); ctx.restore();
+    rrect(r.x, r.y, r.w, r.h, rad, [255, 255, 255], 6 * K);
+  }
 }
 const BONES = [[11, 12], [11, 23], [12, 24], [23, 24], [11, 13, 0], [13, 15, 1], [12, 14, 2], [14, 16, 3], [23, 25, 4], [25, 27, 4], [24, 26, 5], [26, 28, 5]];
 function drawSkeleton(pp) {
@@ -268,10 +288,19 @@ function drawCard(now) {
   ctx.shadowColor = 'rgba(120,90,160,.25)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 8; rrect(c.x, c.y, c.w, c.h, 36 * K, [255, 255, 255], 0, .93); ctx.shadowColor = 'transparent';
   rrect(c.x, c.y, c.w, c.h, 36 * K, col, 8 * K);
   // 큰 글자 (뒤에 흐리게) + 인형
-  const fu = Math.min(c.w * .16, c.h * .1);
-  const fy = c.y + c.h * .62;
-  ctx.save(); ctx.font = `${Math.round(c.h * .78)}px ${FONT}`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = css(col, .2); ctx.fillText(cur, c.x + c.w / 2, c.y + c.h * .5); ctx.restore();
-  drawFig(c.x + c.w / 2, fy, fu, POSES[cur], col, { body: col, limb: col });
+  // 인형이 카드 안에 꽉 차게
+  const b0 = figBox(0, 0, 1, POSES[cur]), padT = L.land ? 120 * K : 18 * K, padS = L.land ? 18 * K : c.w * .32;
+  const fu = Math.min((c.w - 2 * padS) / (b0.x1 - b0.x0), (c.h - padT - 24 * K) / (b0.y1 - b0.y0));
+  const fcx = c.x + c.w / 2 - (b0.x0 + b0.x1) / 2 * fu, fcy = c.y + padT + (c.h - padT - 24 * K) / 2 - (b0.y0 + b0.y1) / 2 * fu;
+  const bb = figBox(fcx, fcy, fu, POSES[cur]);
+  // 글자를 인형 몸 크기에 맞춰 뒤에 크게
+  ctx.save(); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.font = `100px ${FONT}`; const tm = ctx.measureText(cur), th = tm.actualBoundingBoxAscent + tm.actualBoundingBoxDescent, tw = tm.actualBoundingBoxLeft + tm.actualBoundingBoxRight;
+  const ts = Math.min((bb.x1 - bb.x0) * 1.05 / tw, (bb.y1 - bb.y0) * 1.0 / th) * 100;
+  ctx.font = `${Math.round(ts)}px ${FONT}`; const tm2 = ctx.measureText(cur);
+  ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillStyle = css(col, .26);
+  const tx = (bb.x0 + bb.x1) / 2 - (tm2.actualBoundingBoxRight - tm2.actualBoundingBoxLeft) / 2, ty = (bb.y0 + bb.y1) / 2 + (tm2.actualBoundingBoxAscent - tm2.actualBoundingBoxDescent) / 2;
+  ctx.fillText(cur, tx, ty); ctx.restore();
+  drawFig(fcx, fcy, fu, POSES[cur], col, { body: col, limb: col });
   // 글자 이름 표시
   outlined(cur, c.x + 64 * K, c.y + 66 * K, 92 * K, col, WHITE, 12 * K);
   ctx.restore();
@@ -283,8 +312,7 @@ function drawCard(now) {
   ctx.beginPath(); ctx.arc(bx + 8, by, 13, -.8, .8); ctx.lineWidth = 4; ctx.strokeStyle = css(INK); ctx.stroke(); ctx.restore();
 }
 function drawMeter(now) {
-  const L = layout(); let x, y, w;
-  if (L.land) { x = L.card.x + L.card.w + 40 * K; w = W - x - 40 * K; y = H - 50 * K; } else { x = 30; w = W - 60; y = H - 70 * K; }
+  const L = layout(), x = L.meter.x, y = L.meter.y, w = L.meter.w;
   const p = solvedT > 0 ? 1 : clamp(hold / HOLD_NEED * .55 + bestScore * .45, 0, 1);
   const mh = 44 * K; rrect(x, y - mh / 2, w, mh, mh / 2, WHITE, 0, .9); rrect(x + 6 * K, y - mh / 2 + 6 * K, Math.max(mh - 12 * K, (w - 12 * K) * p), mh - 12 * K, (mh - 12 * K) / 2, p > .9 ? [110, 214, 150] : [255, 150, 186]);
   for (let i = 1; i < 5; i++) heart(x + w * i / 5, y, 9 * K, p >= i / 5 ? WHITE : [255, 214, 228]);
@@ -303,13 +331,13 @@ function drawTop(now) {
   const mw = 96 * K, mh = 40 * K, mx = bx - r - 16 * K - mw; btn.mode = { x: mx, y: ty - mh / 2, w: mw, h: mh };
   rrect(mx, ty - mh / 2, mw, mh, mh / 2, easy ? [255, 226, 150] : [190, 220, 255]); text(easy ? '쉬움' : '보통', mx + mw / 2, ty + 1, 22 * K, INK);
   // 별 + 모은 글자 (남은 자리에 맞춰서)
-  const L = layout(), sx = L.land ? L.card.x + L.card.w + 30 * K : 20 * K, room = mx - 16 * K - sx;
+  const sx = 20 * K, room = mx - 16 * K - sx;
   const showTxt = room > 400 * K, sr = Math.min(22 * K, (showTxt ? room - 190 * K : room) / 12), on = stars % 5 || (stars > 0 && solvedT > 0 && stars % 5 === 0 ? 5 : 0);
   for (let i = 0; i < 5; i++) star5(sx + sr + i * sr * 2.3, ty, sr, i < on ? [255, 206, 60] : [255, 255, 255, .85]);
   if (showTxt) text('모은 글자 ' + total, sx + sr * 2.3 * 5 + 8 * K, ty + 2, 28 * K, INK, 'left');
 }
 function drawHints(now) {
-  const L = layout(), hx = L.land ? (L.card.x + L.card.w + W) / 2 : W / 2, hy = L.land ? 104 * K + 34 * K : L.card.y + L.card.h + 50 * K, fs = 30 * K;
+  const L = layout(), cam = L.cam, hx = cam.x + cam.w / 2, hy = cam.y + cam.h - 40 * K, fs = 28 * K;   // 안내는 카메라 아래쪽 (얼굴 가리지 않게)
   let msg = '';
   if (noPersonT > 1.5) msg = '카메라 앞에 서 주세요';
   else if (legsHidden && POSES[cur] && (POSES[cur][4] != null)) msg = '조금 뒤로 가면 다리도 보여요';
@@ -317,7 +345,7 @@ function drawHints(now) {
   if (msg) { ctx.font = `${Math.round(fs)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(hx - tw / 2, hy - fs, tw, fs * 2, fs, WHITE, 0, .9); text(msg, hx, hy + 1, fs, INK); }
   if (solvedT > 0) {
     const k = clamp((now - solvedT) / 400, 0, 1), sc = easeOut(k);
-    ctx.save(); ctx.translate(hx, H * .45); ctx.scale(sc, sc); outlined('딩동댕! 정답!', 0, 0, Math.min(110 * K, (L.land ? W - L.card.w : W) / 7), [255, 190, 50], WHITE, 16 * K); ctx.restore();
+    ctx.save(); ctx.translate(hx, cam.y + cam.h * .78); ctx.scale(sc, sc); outlined('딩동댕! 정답!', 0, 0, Math.min(100 * K, cam.w / 7), [255, 190, 50], WHITE, 16 * K); ctx.restore();
   }
   if (now < bigT + 2500 && now > bigT) outlined('별 5개! 최고예요!', W / 2, H * .3, Math.min(80 * K, W / 12), [255, 120, 160], WHITE, 14 * K);
 }
@@ -377,7 +405,7 @@ async function begin() {
   try {
     loadMsg = '카메라를 켜는 중이에요...';
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('insecure');
-    if (!window.__fakePeople) await startCamera();
+    if (!window.__fakePeople || window.__withCam) await startCamera();
   } catch (e) { state = 'error'; errMsg = (!window.isSecureContext || /^(content|file):/.test(location.protocol)) ? '카메라를 켤 수 없어요.\n휴대폰에서는 https:// 주소로 열어야 카메라가 켜져요.' : '카메라를 켤 수 없어요.\n주소창 왼쪽 자물쇠 → 권한에서 카메라를 "허용"해 주세요.\n(Chrome으로 열어 주세요)'; return; }
   try {
     loadMsg = '동작 인식을 준비하는 중이에요... (인터넷 필요)';
@@ -408,7 +436,7 @@ addEventListener('keydown', e => {
   else if (e.key === '1') easy = true; else if (e.key === '2') easy = false;
 });
 window.__game = () => ({ state, noPersonT, np: people.length, cur, hold, stars, total, bestScore, solvedT });
-window.__POSES = POSES; window.__chrome = () => ({ needChrome, intent: chromeIntent() });
+window.__POSES = POSES; window.__vr = videoRect; window.__chrome = () => ({ needChrome, intent: chromeIntent() });
 window.__score = (m, ch) => scorePose(m, POSES[ch], 0);
 </script>
 </body>
