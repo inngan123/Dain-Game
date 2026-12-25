@@ -18,7 +18,7 @@
 const MP_BASE = window.__MP_BASE || 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
 const MP_MODEL = window.__MP_MODEL || 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
 
-const cv = document.getElementById('c'), ctx = cv.getContext('2d'), video = document.getElementById('v');
+let ctx; const cv = document.getElementById('c'); ctx = cv.getContext('2d'); const video = document.getElementById('v');
 let W = 0, H = 0, DPR = 1, K = 1;
 function resize() { DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight; cv.width = W * DPR; cv.height = H * DPR; cv.style.width = W + 'px'; cv.style.height = H + 'px'; ctx.setTransform(DPR, 0, 0, DPR, 0, 0); K = Math.max(.5, Math.min(1.5, Math.min(W, H) / 720)); }
 addEventListener('resize', resize); resize();
@@ -151,18 +151,7 @@ function drawPerson(r, round) {
   const keep = person; people.forEach((pp, i) => { person = pp; if (vis(0, 7, 8)) drawHelmet(r, i); }); person = keep;
 }
 const HELMET = [[236, 60, 64], [255, 196, 40], [70, 140, 240], [130, 200, 90]];
-function drawHelmet(r, idx) {   // 소방관 모자 (사람마다 색이 달라요)
-  const hc = HELMET[(idx || 0) % 4], hd = [hc[0] * .8, hc[1] * .8, hc[2] * .8];
-  const n = P(r, 0), e1 = P(r, 7), e2 = P(r, 8), ew = Math.hypot(e1[0] - e2[0], e1[1] - e2[1]), s = Math.max(14, ew * 1.25);
-  const cx = (e1[0] + e2[0]) / 2, cy = Math.min(e1[1], e2[1]) - s * .42, tilt = Math.atan2(e2[1] - e1[1], e2[0] - e1[0]);
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(e2[0] > e1[0] ? tilt : tilt + Math.PI);
-  ell(0, s * .28, s * .95, s * .2, hd);
-  ctx.beginPath(); ctx.ellipse(0, s * .22, s * .62, s * .62, 0, Math.PI, 0); ctx.closePath(); ctx.fillStyle = css(hc); ctx.fill();
-  rrect(-s * .06, -s * .4, s * .12, s * .6, s * .06, [255, 120, 110]);
-  ctx.beginPath(); ctx.ellipse(-s * .25, -s * .05, s * .14, s * .08, -.6, 0, TAU); ctx.fillStyle = 'rgba(255,255,255,.4)'; ctx.fill();
-  rrect(-s * .2, -s * .02, s * .4, s * .3, s * .07, [255, 214, 90]); star5(0, s * .13, s * .1, [236, 60, 64]);
-  ctx.restore();
-}
+
 
 // ---------- 게임 상태 ----------
 let state = 'title', errMsg = '', loadMsg = '', mode = 'drive', modeT = 0, badges = 0, parts = [];
@@ -173,6 +162,354 @@ const btn = {}, keys = {};
 function burst(x, y, n, cols, sp, kinds) { const t = performance.now(); for (let i = 0; i < n; i++) { const a = rnd(0, TAU), v = rnd(100, sp || 420) * K; parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 200 * K, t0: t, life: rnd(700, 1300), k: pick(kinds || ['s', 'h', 'c']), col: pick(cols || [[255, 206, 60], [255, 150, 186], [120, 196, 250], [126, 214, 160]]), r: rnd(8, 16) * K }); } }
 function shoulderW() { return person ? Math.hypot((person.n[11][0] - person.n[12][0]) * VA(), person.n[11][1] - person.n[12][1]) : .2; }
 
+// ============================================================
+// 그림: 미리 한 번 정성껏 그려 두고(굽기) 계속 재사용 → 예쁘고 빠르게
+// ============================================================
+const BAKED = {};
+function bake(key, x0, y0, x1, y1, res, fn) {
+  if (BAKED[key]) return BAKED[key];
+  const mk = r => { const c = document.createElement('canvas'); c.width = Math.max(2, Math.ceil((x1 - x0) * r)); c.height = Math.max(2, Math.ceil((y1 - y0) * r)); const keep = ctx; ctx = c.getContext('2d'); ctx.scale(r, r); ctx.translate(-x0, -y0); try { fn(); } finally { ctx = keep; } return c; };
+  return BAKED[key] = { hi: mk(res), lo: mk(res * .3), x0, y0, w: x1 - x0, h: y1 - y0, res };
+}
+function put(b, small) { ctx.drawImage(small ? b.lo : b.hi, b.x0, b.y0, b.w, b.h); }
+const dk = (c, t) => [c[0] * (1 - t), c[1] * (1 - t), c[2] * (1 - t)].map(Math.round), lt = (c, t) => [lerp(c[0], 255, t), lerp(c[1], 255, t), lerp(c[2], 255, t)].map(Math.round);
+function lg(x0, y0, x1, y1, ...st) { const g = ctx.createLinearGradient(x0, y0, x1, y1); st.forEach((c, i) => g.addColorStop(i / (st.length - 1), typeof c === 'string' ? c : css(c))); return g; }
+function rg(x, y, r, ...st) { const g = ctx.createRadialGradient(x, y, 0, x, y, r); st.forEach((c, i) => g.addColorStop(i / (st.length - 1), typeof c === 'string' ? c : css(c))); return g; }
+function box(x, y, w, h, r, fill, line, lw) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fillStyle = fill; ctx.fill(); if (line) { ctx.lineWidth = lw || 4; ctx.strokeStyle = css(line); ctx.stroke(); } }
+function shape(pts, fill, line, lw) { ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); if (line) { ctx.lineJoin = 'round'; ctx.lineWidth = lw || 4; ctx.strokeStyle = css(line); ctx.stroke(); } }
+function ball(x, y, r, c) { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); const g = ctx.createRadialGradient(x - r * .35, y - r * .45, r * .1, x, y, r); g.addColorStop(0, css(lt(c, .35))); g.addColorStop(.55, css(c)); g.addColorStop(1, css(dk(c, .16))); ctx.fillStyle = g; ctx.fill(); }
+// 부드러운 빛 / 연기 덩어리
+const glowSpr = (key, c) => bake('glow' + key, -64, -64, 64, 64, 1, () => { ctx.fillStyle = rg(0, 0, 64, css(c, .95), css(c, .42), css(c, .12), css(c, 0)); ctx.fillRect(-64, -64, 128, 128); });
+function glow(key, c, x, y, r, a) { ctx.save(); ctx.globalAlpha = a; ctx.drawImage(glowSpr(key, c).hi, x - r, y - r, r * 2, r * 2); ctx.restore(); }
+
+// ---------- 하늘 테마: 낮 → 노을 → 밤 ----------
+const THEMES = [
+  { sky: ['#4fb2ff', '#9ed8ff', '#eaf8ff'], fog: [232, 247, 255], far: [150, 190, 232], hill: [118, 196, 140], g1: [146, 214, 116], g2: [131, 204, 104], r1: [128, 132, 152], r2: [121, 125, 145], tint: null },
+  { sky: ['#7f6fe0', '#ff9db4', '#ffe3ae'], fog: [255, 222, 184], far: [184, 142, 204], hill: [150, 166, 124], g1: [176, 200, 108], g2: [162, 188, 98], r1: [140, 122, 146], r2: [132, 115, 139], tint: 'rgba(255,130,80,.13)' },
+  { sky: ['#232a70', '#4d55b0', '#a59be6'], fog: [140, 136, 214], far: [82, 86, 164], hill: [72, 112, 132], g1: [104, 164, 122], g2: [94, 153, 114], r1: [104, 106, 144], r2: [97, 99, 137], tint: 'rgba(36,34,110,.3)' },
+];
+const theme = () => THEMES[badges % 3];
+const cloudSpr = () => bake('cloud', -120, -80, 120, 66, 1.6, () => {
+  const pf = [[-62, 6, 34], [-24, -14, 46], [26, -22, 50], [68, 2, 36], [0, 10, 44]];
+  for (const [x, y, r] of pf) circle(x, y + 7, r, [176, 206, 238]); for (const [x, y, r] of pf) circle(x, y, r, [244, 250, 255]); for (const [x, y, r] of pf) circle(x - 3, y - 6, r * .8, WHITE);
+});
+function drawSky(now, hz, so) {
+  const T = theme(), th = badges % 3;
+  ctx.fillStyle = lg(0, 0, 0, hz, ...T.sky); ctx.fillRect(0, 0, W, hz + 2);
+  const sx = W * .3 - so * .12;
+  if (th === 2) {
+    for (let i = 0; i < 46; i++) { const x = ((i * 173.7 - so * .06 * W * .01) % W + W) % W, y = (i * 67.3) % (hz * .75), tw = .45 + .55 * Math.abs(Math.sin(now / 900 + i * 1.7)); circle(x, y, (1 + i % 3 * .7) * 1.5 * K, [255, 250, 214], 0, tw); }
+    glow('moon', [255, 244, 190], sx, hz * .34, 130 * K, .5); ball(sx, hz * .34, 40 * K, [255, 238, 170]); circle(sx + 12 * K, hz * .34 - 8 * K, 7 * K, [238, 214, 140], 0, .7); circle(sx - 12 * K, hz * .34 + 12 * K, 5 * K, [238, 214, 140], 0, .7);
+  } else {
+    const c = th ? [255, 214, 130] : [255, 240, 150], y = th ? hz * .66 : hz * .32;
+    glow('sun' + th, c, sx, y, 190 * K, .75); ball(sx, y, (th ? 54 : 42) * K, c);
+  }
+  const cl = cloudSpr();
+  for (let i = 0; i < 6; i++) { const s = (.55 + (i % 3) * .25) * K, span = W + 500 * K, x = (((i * 310 * K - so * .4 - now * .008) % span) + span) % span - 200 * K, y = hz * (.16 + ((i * 37) % 50) / 100); ctx.save(); ctx.globalAlpha = th === 2 ? .28 : .95; ctx.translate(x, y); ctx.scale(s, s); put(cl); ctx.restore(); }
+  const hills = (amp, per, off, c1, c2, bumps) => {
+    ctx.beginPath(); ctx.moveTo(0, hz + 3); for (let x = 0; x <= W + 8; x += 8) { const t = (x + off) / per; ctx.lineTo(x, hz - amp * (Math.sin(t) * .6 + Math.sin(t * 2.3 + 1) * .4 + 1) * .5 - (bumps ? Math.abs(Math.sin((x + off) / (13 * K))) * 9 * K : 0)); } ctx.lineTo(W, hz + 3); ctx.closePath(); ctx.fillStyle = lg(0, hz - amp, 0, hz, c1, c2); ctx.fill();
+  };
+  hills(hz * .52, 300 * K, so * .25, T.far, lerpC(T.far, T.fog, .75));
+  hills(hz * .32, 210 * K, so * .45, lerpC(T.hill, T.far, .45), lerpC(T.hill, T.fog, .6));
+  hills(hz * .16, 150 * K, so * .7, T.hill, lerpC(T.hill, T.fog, .3), true);
+}
+
+// ---------- 길가 물건 ----------
+const leafy = (blobs, c) => { for (const [x, y, r] of blobs) circle(x, y, r + 5, dk(c, .34)); for (const [x, y, r] of blobs) ball(x, y, r, c); for (const [x, y, r] of blobs) for (let i = 0; i < 5; i++) ell(x - r * .5 + (i * 37 % 10) / 10 * r * .8, y - r * .6 + (i * 53 % 10) / 10 * r * .7, r * .11, r * .07, lt(c, .5), .75); };
+function roadBake(k, col) {
+  if (k === 'tree') return bake('tree', -90, -210, 90, 16, 2.4, () => { shape([[-15, 0], [-9, -90], [9, -90], [17, 0]], lg(-14, 0, 16, 0, [184, 128, 92], [122, 80, 60]), [98, 64, 52], 4); leafy([[-40, -104, 38], [40, -106, 38], [0, -100, 42], [-22, -144, 42], [26, -146, 38], [0, -168, 32]], [92, 186, 98]); for (const [x, y] of [[-34, -112], [30, -128], [4, -150], [48, -98]]) { ball(x, y, 8, [240, 84, 84]); } });
+  if (k === 'pine') return bake('pine', -86, -230, 86, 16, 2.4, () => { box(-11, -44, 22, 46, 5, lg(-11, 0, 11, 0, [176, 120, 88], [112, 74, 58]), [92, 60, 50], 4); for (let i = 0; i < 4; i++) { const y = -28 - i * 44, w = 72 - i * 14, c = [54 + i * 12, 150 + i * 13, 108 + i * 4]; ctx.beginPath(); ctx.moveTo(-w, y); ctx.quadraticCurveTo(-w * .4, y - 26, 0, y - 78); ctx.quadraticCurveTo(w * .4, y - 26, w, y); for (let j = 0; j < 4; j++) ctx.quadraticCurveTo(w - (j + .5) * w / 2, y + 14, w - (j + 1) * w / 2, y); ctx.closePath(); ctx.fillStyle = lg(-w, 0, w, 0, lt(c, .22), c, dk(c, .22)); ctx.fill(); ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.strokeStyle = css(dk(c, .4)); ctx.stroke(); } star5(0, -212, 13, [255, 214, 80]); });
+  if (k === 'bush') return bake('bush', -80, -96, 80, 14, 2.4, () => { leafy([[-36, -26, 28], [34, -28, 30], [0, -44, 36]], [104, 194, 104]); for (const [x, y, c] of [[-30, -34, [255, 150, 190]], [8, -58, [255, 236, 130]], [36, -36, [255, 150, 190]], [2, -24, [255, 255, 255]]]) { for (let i = 0; i < 5; i++) circle(x + Math.cos(i * TAU / 5) * 6, y + Math.sin(i * TAU / 5) * 6, 5, c); circle(x, y, 4, [255, 190, 70]); } });
+  if (k === 'flower') return bake('flower', -66, -72, 66, 12, 2.4, () => { [[-44, 34], [-22, 48], [0, 38], [22, 52], [44, 36]].forEach(([x, h], i) => { const c = [[255, 132, 170], [255, 206, 80], [178, 148, 255], [255, 156, 110], [255, 255, 255]][i]; seg(x, 0, x, -h, 4, [86, 164, 90]); ell(x + 7, -h * .4, 8, 4, [110, 196, 110]); for (let j = 0; j < 6; j++) ball(x + Math.cos(j * TAU / 6) * 8, -h + Math.sin(j * TAU / 6) * 8, 6, c); ball(x, -h, 5, [255, 176, 60]); }); });
+  if (k === 'lamp') return bake('lamp', -30, -220, 66, 10, 2.4, () => { box(-14, -16, 28, 16, 5, lg(-14, 0, 14, 0, [130, 134, 168], [76, 80, 112]), [60, 62, 92], 3); box(-5, -200, 10, 188, 5, lg(-5, 0, 5, 0, [150, 154, 188], [84, 88, 122]), [60, 62, 92], 3); ctx.beginPath(); ctx.arc(20, -196, 22, Math.PI, 0); ctx.lineWidth = 8; ctx.strokeStyle = css([98, 102, 136]); ctx.stroke(); shape([[24, -196], [60, -196], [52, -212], [32, -212]], css([84, 88, 122]), [60, 62, 92], 3); ball(42, -190, 11, [255, 236, 150]); });
+  if (k === 'star') return bake('star', -60, -60, 60, 60, 2.2, () => { const pt = r => { ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * .52 : r; ctx.lineTo(Math.cos(a) * q, Math.sin(a) * q); } ctx.closePath(); }; ctx.lineJoin = 'round'; pt(40); ctx.lineWidth = 18; ctx.strokeStyle = css([226, 140, 30]); ctx.stroke(); ctx.lineWidth = 9; ctx.strokeStyle = css([255, 200, 50]); ctx.stroke(); ctx.fillStyle = lg(0, -44, 0, 40, [255, 246, 150], [255, 204, 50], [255, 170, 40]); ctx.fill(); ctx.save(); ctx.globalAlpha = .7; ell(-12, -16, 9, 5, WHITE); ctx.restore(); face(0, 3, 26, true); });
+  if (k === 'house') return bake('house' + col, -130, -250, 130, 14, 2.4, () => { house3(-85, -122, 170, 122, col, [226, 98, 90]); box(-22, -70, 44, 70, [22, 22, 3, 3], lg(-22, 0, 22, 0, [176, 116, 84], [134, 84, 62]), [104, 64, 52], 4); circle(12, -34, 4, [255, 214, 90]); for (const sx of [-1, 1]) smallWin(sx * 55, -78, 20, 20); for (const x of [-68, -46, 46, 68]) { circle(x, -8, 13, [92, 176, 96]); circle(x - 3, -12, 6, [150, 220, 140]); } });
+}
+function smallWin(x, y, hw, hh, lit) { box(x - hw - 5, y - hh - 5, hw * 2 + 10, hh * 2 + 10, 6, css(WHITE), [150, 130, 140], 2.5); box(x - hw, y - hh, hw * 2, hh * 2, 3, lit ? lg(0, y - hh, 0, y + hh, [255, 214, 120], [255, 150, 70]) : lg(0, y - hh, 0, y + hh, [110, 180, 236], [196, 234, 255])); if (!lit) shape([[x - hw, y + hh * .4], [x + hw * .2, y - hh], [x + hw * .7, y - hh], [x - hw, y + hh]], css(WHITE, .35)); seg(x, y - hh, x, y + hh, 4, WHITE); seg(x - hw, y, x + hw, y, 4, WHITE); }
+function house3(x, y, w, h, col, roof) {   // 입체감 있는 집 몸통 + 기와지붕 + 굴뚝
+  box(x + w * .68, y - w * .58, w * .13, w * .4, 3, lg(x + w * .68, 0, x + w * .81, 0, [226, 150, 126], [172, 100, 86]), [130, 74, 66], 4); box(x + w * .655, y - w * .62, w * .18, w * .07, 4, css([240, 226, 222]), [130, 74, 66], 3);
+  box(x, y, w, h, 6, lg(x, 0, x + w, 0, lt(col, .35), col, dk(col, .14)), dk(col, .42), 4);
+  for (let yy = y + 18; yy < y + h; yy += 15) seg(x + 5, yy, x + w - 5, yy, 1.5, dk(col, .3), .22);
+  ctx.fillStyle = lg(0, y, 0, y + h * .24, css(dk(col, .6), .42), css(dk(col, .6), 0)); ctx.fillRect(x + 2, y, w - 4, h * .24);
+  const ax = x + w / 2, ay = y - w * .52, L = x - w * .13, R = x + w * 1.13, by = y + 9;
+  shape([[L, by], [R, by], [ax, ay]], lg(L, 0, R, 0, lt(roof, .22), roof, dk(roof, .22)), dk(roof, .45), 5);
+  ctx.save(); ctx.beginPath(); ctx.moveTo(L, by); ctx.lineTo(R, by); ctx.lineTo(ax, ay); ctx.closePath(); ctx.clip(); const tr = w * .055; for (let r = 0, yy = by; yy > ay; yy -= tr * 1.5, r++) for (let xx = L - tr; xx < R + tr; xx += tr * 2) { ctx.beginPath(); ctx.arc(xx + (r % 2) * tr, yy - tr * 1.1, tr, 0, Math.PI); ctx.lineWidth = Math.max(1.6, w * .011); ctx.strokeStyle = css(dk(roof, .38), .55); ctx.stroke(); } ctx.restore();
+  box(L - 2, by - 5, R - L + 4, 10, 5, css(lt(roof, .55)), dk(roof, .4), 3);
+}
+function drawRoadSprite(sp, x, y, s, now) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); const lo = s * DPR < .6;
+  if (sp.k === 'star') { const b = Math.sin(now / 200 + sp.off * 5) * 8; ell(0, 0, 30, 8, [40, 30, 70], .2); glow('coin', [255, 226, 110], 0, -52 + b, 60, .6); ctx.translate(0, -52 + b); ctx.scale(.7, .7); ctx.scale(.78 + .22 * Math.cos(now / 260 + sp.off * 3), 1); put(roadBake('star'), lo); }
+  else if (sp.k === 'fire') {
+    ell(0, 0, 250, 22, [40, 30, 70], .22); put(bake('firehouse', -270, -520, 270, 14, 1.8, () => { house3(-190, -270, 380, 270, [255, 224, 184], [226, 92, 84]); box(-40, -110, 80, 110, [40, 40, 4, 4], lg(-40, 0, 40, 0, [176, 116, 84], [134, 84, 62]), [104, 64, 52], 5); for (const wx of [-125, 125]) for (const wy of [-205, -85]) smallWin(wx, wy, 34, 34, true); smallWin(0, -205, 30, 34, true); }), lo);
+    glow('fire', [255, 140, 50], 0, -230, 300 + Math.sin(now / 90) * 14, .55);
+    for (const [fx, fy, r] of [[-125, -205, 46], [125, -205, 46], [0, -330, 58], [125, -85, 36]]) drawFlame(fx, fy, r, now, 1, false, fx);
+    for (let i = 0; i < 6; i++) { const t = (now / 1800 + i / 6) % 1; puff(20 + Math.sin(t * 5 + i) * 34, -400 - t * 330, 44 + t * 90, false, .6 * (1 - t)); }
+  } else { ell(8, 1, sp.k === 'house' ? 112 : sp.k === 'lamp' ? 26 : 62, sp.k === 'house' ? 14 : 10, [40, 30, 70], .2); const b = roadBake(sp.k, sp.col); if (b) put(b, lo); }
+  ctx.restore();
+}
+const puffSpr = w => bake('puff' + (w ? 1 : 0), -64, -64, 64, 64, 1, () => { const c = w ? [255, 255, 255] : [96, 84, 108]; for (const [x, y, r] of [[-18, 8, 40], [20, 6, 38], [0, -18, 42]]) { ctx.fillStyle = (() => { const g = ctx.createRadialGradient(x, y, 0, x, y, r); g.addColorStop(0, css(c, .75)); g.addColorStop(.6, css(c, .4)); g.addColorStop(1, css(c, 0)); return g; })(); ctx.fillRect(-64, -64, 128, 128); } });
+function puff(x, y, r, white, a) { if (a <= 0) return; ctx.save(); ctx.globalAlpha = Math.min(1, a); ctx.drawImage(puffSpr(white).hi, x - r * 1.5, y - r * 1.5, r * 3, r * 3); ctx.restore(); }
+
+// ---------- 길 ----------
+function drawWorld(now) {
+  const hz = H * .44, T = theme(), so = skyOff * W, night = badges % 3 === 2;
+  drawSky(now, hz, so);
+  const baseI = Math.floor(pos / SEG), basePct = (pos % SEG) / SEG, base = segs[baseI % segs.length], list = [], fogc = (c, n) => { const t = Math.pow(clamp(n / DRAWN, 0, 1), 1.6) * .62; return css([lerp(c[0], T.fog[0], t), lerp(c[1], T.fog[1], t), lerp(c[2], T.fog[2], t)]); };
+  let x = 0, dx = -(base.curve * basePct), maxy = H; const camX = playerX * ROADW;
+  ctx.fillStyle = css(lerpC(T.g1, T.fog, .62)); ctx.fillRect(0, hz, W, H - hz);
+  const quad = (p, q, a, b, c) => { ctx.beginPath(); ctx.moveTo(p.x + p.w * a, p.y); ctx.lineTo(p.x + p.w * b, p.y); ctx.lineTo(q.x + q.w * b, q.y); ctx.lineTo(q.x + q.w * a, q.y); ctx.closePath(); ctx.fillStyle = c; ctx.fill(); };
+  for (let n = 0; n < DRAWN; n++) {
+    const s = segs[(baseI + n) % segs.length], p1 = project({ x: 0, y: 0, z: (baseI + n) * SEG }, camX - x, CAMH, pos), p2 = project({ x: 0, y: 0, z: (baseI + n + 1) * SEG }, camX - x - dx, CAMH, pos);
+    p1.y = Math.round(p1.y * DPR) / DPR; p2.y = Math.round(p2.y * DPR) / DPR; x += dx; dx += s.curve; list.push([s, p1, maxy]);
+    if (p1.cz <= DEPTH * 50 || p2.y >= maxy) continue;
+    ctx.fillStyle = fogc(s.c ? T.g1 : T.g2, n); ctx.fillRect(0, p2.y, W, p1.y - p2.y);
+    quad(p1, p2, -1.3, 1.3, fogc([222, 196, 150], n));                                   // 흙길 가장자리
+    quad(p1, p2, -1.14, 1.14, fogc(s.c ? [250, 250, 252] : [238, 78, 82], n));           // 연석
+    quad(p1, p2, -1, 1, fogc(s.c ? T.r1 : T.r2, n));
+    quad(p1, p2, -.94, -.91, fogc([244, 244, 250], n)); quad(p1, p2, .91, .94, fogc([244, 244, 250], n));
+    if (s.c) for (const l of [-.33, .33]) quad(p1, p2, l - .022, l + .022, fogc([255, 224, 120], n));
+    maxy = p2.y;
+  }
+  // 길 위 부드러운 빛
+  ctx.fillStyle = lg(0, hz, 0, hz + (H - hz) * .35, css(T.fog, .22), css(T.fog, 0)); ctx.fillRect(0, hz, W, (H - hz) * .35);
+  const lights = [];
+  for (let i = list.length - 1; i >= 3; i--) {
+    const [s, p, clipY] = list[i]; if (p.cz <= DEPTH * 50 || !s.sprites.length) continue;
+    for (const q of s.sprites) {
+      if (q.got) continue; const sx = p.x + p.w * q.off, sc = p.w / 220; if (sc < .02 || sx < -300 * sc || sx > W + 300 * sc) continue;
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, clipY + 1); ctx.clip(); ctx.globalAlpha = clamp((DRAWN - i) / 22, 0, 1); drawRoadSprite(q, sx, p.y, sc, now); ctx.restore();
+      if (night && (q.k === 'lamp' || q.k === 'house' || q.k === 'star')) lights.push([q.k, sx, p.y, sc]);
+    }
+  }
+  if (T.tint) { ctx.fillStyle = T.tint; ctx.fillRect(0, 0, W, H); }
+  for (const [k, sx, sy, sc] of lights) { if (k === 'star') glow('coin', [255, 226, 110], sx, sy - 52 * sc, 62 * sc, .6); else if (k === 'lamp') { glow('lamp', [255, 226, 130], sx + 42 * sc, sy - 188 * sc, 95 * sc, .85); ell(sx + 42 * sc, sy, 80 * sc, 16 * sc, [255, 232, 150], .25); } else for (const d of [-55, 55]) glow('lamp', [255, 226, 130], sx + d * sc, sy - 78 * sc, 58 * sc, .85); }
+  if (night) { const hx = W / 2; ctx.fillStyle = lg(0, H, 0, hz + (H - hz) * .25, 'rgba(255,244,190,.42)', 'rgba(255,244,190,0)'); ctx.beginPath(); ctx.moveTo(hx - 120 * K, H); ctx.lineTo(hx + 120 * K, H); ctx.lineTo(hx + 250 * K, hz + (H - hz) * .25); ctx.lineTo(hx - 250 * K, hz + (H - hz) * .25); ctx.closePath(); ctx.fill(); }
+}
+function drawWheelHud() {
+  const wr = 52 * K, wx = 24 * K + wr, wy = H - wr - 24 * K;
+  ctx.save(); ctx.translate(wx, wy); ell(0, wr * .16, wr * 1.12, wr * 1.1, [40, 30, 70], .2); ctx.rotate(steer * 1.2);
+  const g = lg(-wr, -wr, wr, wr, [104, 108, 140], [50, 50, 76]);
+  ctx.lineCap = 'round'; ctx.strokeStyle = g; ctx.lineWidth = 12 * K; for (const [a, b] of [[-wr, 0], [wr, 0], [0, wr]]) { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(a, b); ctx.stroke(); }
+  ctx.beginPath(); ctx.arc(0, 0, wr, 0, TAU); ctx.lineWidth = 15 * K; ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, wr + 3 * K, Math.PI * 1.1, Math.PI * 1.7); ctx.lineWidth = 3 * K; ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.stroke();
+  ball(0, 0, wr * .36, [236, 64, 68]); star5(0, 0, wr * .22, [255, 220, 100]); ball(0, -wr, 8 * K, [255, 206, 70]); ctx.restore();
+}
+function drawDrive(now) {
+  const sp = speed / MAXSPD; drawWorld(now);
+  const tsc = Math.min(W, H * 1.7) / 1350, sh = shake ? rnd(-3, 3) * K : 0;
+  drawTruckRear(W / 2 + steer * 18 * K + sh, H - 18 * K + Math.abs(sh), tsc, steer, now, sp);
+  drawWheelHud(); drawPerson(pipRect(), true);
+  if (arriveStop) { const k = clamp((now - (window.__arrT || (window.__arrT = now))) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H * .2); ctx.scale(easeOut(k), easeOut(k)); outlined('불이야! 도착!', 0, 0, 80 * K, [255, 96, 70], WHITE, 14 * K); ctx.restore(); } else window.__arrT = 0;
+  if (now - modeT < 4500 && !arriveStop) pillMsg('두 손으로 핸들을 잡고 기울여요!', 101 * K);
+}
+function pillMsg(msg, y) { ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 56 * K; rrect(W / 2 - tw / 2, y - 27 * K, tw, 62 * K, 31 * K, [60, 40, 100], 0, .18); rrect(W / 2 - tw / 2, y - 31 * K, tw, 62 * K, 31 * K, WHITE, 0, .95); text(msg, W / 2, y + 1, 30 * K, INK); }
+
+// ---------- 소방차 뒷모습 ----------
+const RED = [232, 48, 54];
+const truckBody = () => bake('truck', -260, -470, 260, 20, 2, () => {
+  const LN = [128, 18, 34];
+  // 지붕 (위에서 살짝 내려다본 모습)
+  shape([[-196, -318], [196, -318], [158, -376], [-158, -376]], lg(0, -376, 0, -318, [255, 132, 124], [226, 56, 60]), LN, 6);
+  // 사다리 (멀어지는 원근감)
+  const rail = (a, b) => { ctx.lineCap = 'round'; ctx.lineWidth = 17; ctx.strokeStyle = css([104, 112, 146]); ctx.beginPath(); ctx.moveTo(a, -336); ctx.lineTo(b, -426); ctx.stroke(); ctx.lineWidth = 10; ctx.strokeStyle = lg(0, -426, 0, -336, [255, 255, 255], [190, 200, 224]); ctx.beginPath(); ctx.moveTo(a, -336); ctx.lineTo(b, -426); ctx.stroke(); };
+  for (let i = 0; i < 5; i++) { const y = -344 - i * 18, w = 88 - i * 7.5; seg(-w, y, w, y, 13 - i, [104, 112, 146]); seg(-w, y - 1, w, y - 1, 7 - i * .7, [226, 232, 246]); }
+  rail(-94, -58); rail(94, 58);
+  // 몸통
+  box(-208, -326, 416, 268, [34, 34, 22, 22], lg(-208, 0, 208, 0, [196, 28, 40], [240, 62, 64], [246, 74, 72], [236, 52, 58], [176, 22, 38]), LN, 7);
+  ctx.save(); ctx.globalAlpha = .5; box(-186, -316, 372, 16, 8, lg(0, -316, 0, -300, 'rgba(255,255,255,.9)', 'rgba(255,255,255,.1)')); ctx.restore();
+  // 뒷창문
+  box(-78, -300, 156, 62, 16, css([90, 20, 36])); box(-71, -294, 142, 50, 11, lg(0, -294, 0, -244, [70, 104, 156], [150, 200, 238])); shape([[-60, -244], [-22, -294], [4, -294], [-34, -244]], 'rgba(255,255,255,.4)'); shape([[-20, -244], [18, -294], [28, -294], [-10, -244]], 'rgba(255,255,255,.3)');
+  // 뒷문
+  for (const s of [-1, 1]) { const x = s < 0 ? -186 : 6; box(x, -230, 180, 104, 12, lg(0, -230, 0, -126, [252, 100, 94], [222, 48, 56]), LN, 4); ctx.save(); ctx.globalAlpha = .35; box(x + 8, -225, 164, 9, 5, css(WHITE)); ctx.restore(); box(s < 0 ? -26 : 14, -190, 12, 36, 6, lg(s < 0 ? -26 : 14, 0, s < 0 ? -14 : 26, 0, [255, 255, 255], [150, 158, 186]), [96, 100, 130], 2.5); }
+  // 호스 릴
+  ball(-108, -178, 45, [120, 24, 40]); for (let r = 40; r > 16; r -= 7) { circle(-108, -178, r, [255, 186, 60], 6); ctx.beginPath(); ctx.arc(-108, -178, r + 1, Math.PI * 1.05, Math.PI * 1.65); ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(255,255,255,.75)'; ctx.stroke(); } ball(-108, -178, 14, [206, 214, 232]); circle(-108, -178, 5, [96, 100, 130]);
+  // 119 표지
+  box(48, -210, 114, 62, 14, lg(0, -210, 0, -148, [255, 238, 140], [255, 196, 50]), [190, 120, 20], 4); text('119', 105, -177, 46, [196, 30, 44]);
+  // 반사 띠 (사선)
+  ctx.save(); ctx.beginPath(); ctx.rect(-205, -120, 410, 34); ctx.clip(); ctx.fillStyle = css([255, 214, 60]); ctx.fillRect(-205, -120, 410, 34); for (let i = 0; i < 9; i++) for (const s of [-1, 1]) shape([[s * (i * 46), -120], [s * (i * 46 + 23), -120], [s * (i * 46 + 53), -86], [s * (i * 46 + 30), -86]], css([226, 44, 52])); ctx.fillStyle = 'rgba(255,255,255,.28)'; ctx.fillRect(-205, -120, 410, 9); ctx.restore(); seg(-205, -120, 205, -120, 3, LN); seg(-205, -86, 205, -86, 3, LN);
+  // 후미등
+  for (const s of [-1, 1]) { box(s * 184 - 17, -178, 34, 84, 12, css([96, 16, 34])); ball(s * 184, -158, 13, [255, 176, 60]); ball(s * 184, -118, 15, [255, 70, 70]); }
+  // 범퍼
+  box(-222, -76, 444, 42, 16, lg(0, -76, 0, -34, [255, 255, 255], [196, 204, 226], [132, 138, 170]), [84, 88, 120], 5); for (let i = -4; i <= 4; i++) circle(i * 42, -55, 4.5, [110, 116, 150]); box(-46, -68, 92, 27, 6, css(WHITE), [84, 88, 120], 3); text('소방', 0, -54, 21, [70, 74, 110]);
+});
+function drawTruckRear(x, y, s, st, now, sp) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.save(); ctx.globalAlpha = .34; ctx.translate(0, 2); ctx.scale(1, .13); ctx.drawImage(glowSpr('shadow', [24, 16, 60]).hi, -340, -300, 680, 600); ctx.restore();
+  ctx.rotate(st * .045);
+  for (const sx of [-1, 1]) {   // 바퀴: 앞으로 굴러가는 무늬
+    ctx.save(); ctx.beginPath(); ctx.roundRect(sx * 164 - 41, -82, 82, 86, 20); ctx.fillStyle = lg(sx * 164 - 41, 0, sx * 164 + 41, 0, [34, 32, 50], [84, 84, 112], [34, 32, 50]); ctx.fill(); ctx.clip();
+    for (let i = -1; i < 6; i++) { const yy = -82 + ((now * sp * .32 + i * 18) % 108 + 108) % 108 - 10; ctx.beginPath(); ctx.moveTo(sx * 164 - 40, yy); ctx.lineTo(sx * 164, yy + 9); ctx.lineTo(sx * 164 + 40, yy); ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(16,14,30,.75)'; ctx.stroke(); }
+    ctx.restore();
+  }
+  const bob = Math.sin(now / 75) * 1.8 * sp; ctx.translate(0, bob);
+  const lean = st * 5; ctx.transform(1, 0, -st * .03, 1, lean * .4, 0);
+  put(truckBody());
+  if (arriveStop) for (const q of [-1, 1]) glow('brake', [255, 60, 60], q * 184, -118, 74, .9);
+  const on = sirenOn || mode === 'title' ? Math.floor(now / 170) % 2 : -1;
+  for (const [i, sx, c] of [[0, -150, [255, 62, 62]], [1, 150, [72, 136, 255]]]) { box(sx - 40, -346, 80, 14, 6, css([70, 72, 104])); box(sx - 34, -382, 68, 40, [20, 20, 5, 5], lg(0, -382, 0, -342, lt(c, on === i ? .7 : .3), on === i ? c : dk(c, .12)), dk(c, .45), 4); ell(sx - 14, -370, 9, 5, WHITE, .75); if (on === i) { glow('siren' + i, c, sx, -362, 170, .85); } }
+  if (sp > .05) for (let i = 0; i < 4; i++) { const t = ((now / 620) + i / 4) % 1; puff(-196 - t * 50, -34 - t * 46, 10 + t * 24, true, .75 * (1 - t)); }
+  ctx.restore();
+}
+
+// ============================================================
+// 불난 집
+// ============================================================
+const WALLS = [[[255, 226, 178], [222, 88, 82]], [[190, 222, 250], [92, 116, 206]], [[232, 212, 250], [146, 100, 200]]];
+let facadeKey = '';
+function facade() {
+  const key = 'facade' + W + 'x' + H + '_' + houseKind; if (facadeKey !== key) { delete BAKED[facadeKey]; facadeKey = key; }
+  return bake(key, 0, 0, W, H, DPR, () => {
+    const [wall, roof] = WALLS[houseKind], eave = H * .245, x0 = W * .025, x1 = W * .975;
+    ctx.fillStyle = lg(0, 0, 0, H, [110, 180, 240], [226, 244, 255]); ctx.fillRect(0, 0, W, H);
+    // 벽: 나무 판자
+    ctx.fillStyle = lg(x0, 0, x1, 0, dk(wall, .1), lt(wall, .3), wall, dk(wall, .14)); ctx.fillRect(x0, eave - 4, x1 - x0, H);
+    for (let y = eave, i = 0; y < H; y += 25 * K, i++) { ctx.fillStyle = css(WHITE, .22); ctx.fillRect(x0, y + 2 * K, x1 - x0, 2.5 * K); ctx.fillStyle = css(dk(wall, .5), .2); ctx.fillRect(x0, y, x1 - x0, 2 * K); for (let j = 0; j < 7; j++) { const x = x0 + ((j * 211 + i * 97) % 1000) / 1000 * (x1 - x0); ctx.fillRect(x, y, 2 * K, 25 * K); } }
+    // 담쟁이
+    for (const s of [0, 1]) for (let i = 0; i < 26; i++) { const x = (s ? x1 : x0) + (s ? -1 : 1) * ((i * 37) % 30) * K, y = H - i * 17 * K; if (y < H * .5) break; ball(x, y, (10 + i * 7 % 9) * K, [92 + i * 11 % 30, 178 + i * 7 % 24, 100]); }
+    // 지붕
+    const rp = [[-W * .03, eave], [W * 1.03, eave], [W * .84, -H * .1], [W * .16, -H * .1]];
+    ctx.save(); ctx.beginPath(); rp.forEach((p, i) => i ? ctx.lineTo(...p) : ctx.moveTo(...p)); ctx.closePath(); ctx.fillStyle = lg(0, -H * .1, 0, eave, dk(roof, .22), roof, lt(roof, .16)); ctx.fill(); ctx.clip();
+    const tw = 27 * K; for (let r = 7; r >= 0; r--) { const y = eave - r * tw * .95; for (let x = -tw * 2; x < W + tw * 2; x += tw) { const cx = x + (r % 2) * tw / 2, c = ((x / tw | 0) * 7 + r * 5) % 4 === 0 ? lt(roof, .14) : roof; ctx.beginPath(); ctx.moveTo(cx - tw / 2, y - tw * 1.3); ctx.lineTo(cx - tw / 2, y - tw * .4); ctx.arc(cx, y - tw * .4, tw / 2, Math.PI, 0, true); ctx.lineTo(cx + tw / 2, y - tw * 1.3); ctx.closePath(); ctx.fillStyle = lg(0, y - tw * 1.2, 0, y + tw * .1, dk(c, .22), c, lt(c, .22)); ctx.fill(); ctx.lineWidth = 1.6 * K; ctx.strokeStyle = css(dk(roof, .42), .6); ctx.stroke(); } }
+    ctx.restore();
+    // 처마 + 그림자
+    ctx.fillStyle = lg(0, eave, 0, eave + H * .11, css([60, 30, 80], .4), css([60, 30, 80], 0)); ctx.fillRect(x0, eave, x1 - x0, H * .11);
+    box(-20, eave - 7 * K, W + 40, 16 * K, 6 * K, lg(0, eave - 7 * K, 0, eave + 9 * K, [255, 255, 255], [214, 210, 230]), [150, 140, 176], 2 * K);
+    // 기둥
+    for (const x of [x0, x1 - 18 * K]) box(x, eave + 8 * K, 18 * K, H, 0, lg(x, 0, x + 18 * K, 0, [255, 255, 255], [212, 206, 226]), [160, 150, 180], 1.5 * K);
+    // 잔디 + 보도블록
+    const gy = H * .9; for (let i = 0; i * 34 * K < W + 40; i++) ball(i * 34 * K, gy + 2 * K, (20 + i * 13 % 10) * K, [100, 186, 104]);
+    ctx.fillStyle = lg(0, gy, 0, H, [226, 214, 204], [186, 172, 176]); ctx.fillRect(0, gy + 8 * K, W, H); for (let r = 0; r < 4; r++) { const y = gy + 8 * K + r * 22 * K; ctx.fillStyle = css([130, 112, 130], .35); ctx.fillRect(0, y, W, 2 * K); for (let x = (r % 2) * 32 * K; x < W; x += 64 * K) ctx.fillRect(x, y, 2 * K, 22 * K); }
+  });
+}
+const parkedTruck = () => bake('parked', -10, -340, 470, 40, 1.6, () => {
+  const LN = [128, 18, 34]; ell(230, 24, 235, 13, [40, 30, 70], .28);
+  box(4, -210, 300, 190, 18, lg(0, -210, 0, -20, [255, 108, 100], RED, [184, 26, 40]), LN, 6);
+  shape([[300, -20], [300, -204], [386, -204], [424, -122], [450, -108], [450, -20]], lg(0, -204, 0, -20, [255, 108, 100], RED, [184, 26, 40]), LN, 6);
+  shape([[330, -186], [376, -186], [404, -122], [330, -122]], lg(0, -186, 0, -122, [96, 156, 214], [204, 238, 255]), [90, 20, 36], 5); shape([[338, -122], [358, -186], [370, -186], [350, -122]], 'rgba(255,255,255,.45)');
+  for (let i = 0; i < 3; i++) { box(22 + i * 92, -190, 80, 78, 8, lg(0, -190, 0, -112, [232, 238, 250], [170, 180, 208]), [96, 100, 130], 4); for (let j = 1; j < 6; j++) seg(26 + i * 92, -190 + j * 13, 98 + i * 92, -190 + j * 13, 2, [120, 128, 160], .6); }
+  ctx.save(); ctx.beginPath(); ctx.rect(6, -98, 442, 24); ctx.clip(); ctx.fillStyle = css([255, 214, 60]); ctx.fillRect(0, -98, 460, 24); for (let i = 0; i < 14; i++) shape([[i * 36, -98], [i * 36 + 18, -98], [i * 36 + 4, -74], [i * 36 - 14, -74]], css(WHITE)); ctx.restore();
+  ctx.lineCap = 'round'; for (const y of [-232, -258]) { seg(8, y, 330, y, 13, [104, 112, 146]); seg(8, y - 1, 330, y - 1, 7, [230, 236, 248]); } for (let i = 0; i < 10; i++) seg(20 + i * 33, -258, 20 + i * 33, -232, 7, [214, 220, 238]);
+  box(334, -228, 46, 26, [12, 12, 3, 3], lg(0, -228, 0, -202, [150, 196, 255], [60, 120, 240]), [30, 60, 150], 4);
+  ball(438, -62, 12, [255, 240, 160]); box(420, -40, 44, 20, 8, lg(0, -40, 0, -20, [255, 255, 255], [150, 156, 186]), [84, 88, 120], 3);
+  for (const x of [90, 372]) { circle(x, -18, 48, [96, 14, 30]); ball(x, -14, 41, [58, 56, 82]); ball(x, -14, 23, [214, 220, 236]); for (let i = 0; i < 6; i++) circle(x + Math.cos(i * TAU / 6) * 14, -14 + Math.sin(i * TAU / 6) * 14, 3, [110, 116, 150]); ball(x, -14, 7, RED); }
+});
+function drawFlame(x, y, r, now, life, faceOn, ph) {   // 여러 갈래로 일렁이는 불꽃
+  ph = ph || 0; const t = now / 150 + ph;
+  const body = (s, hgt, fill, sp, off) => {
+    const N = 9, L = [], R = [];
+    for (let i = 0; i <= N; i++) { const u = i / N, wd = Math.sqrt(Math.sin(Math.PI * Math.min(1, .12 + u * .5 + .0)) ) * (1 - Math.pow(u, 1.7)) * (u < .18 ? .72 + u * 1.55 : 1), sway = Math.sin(t * sp + u * 3.6 + off) * .2 * u * r * s, yy = y + r * .82 * s - u * r * hgt * s; L.push([x - wd * r * .98 * s * (1 + Math.sin(t * sp * 1.4 + u * 7 + off) * .07 * (u > .2 ? 1 : 0)) + sway, yy]); R.push([x + wd * r * .98 * s * (1 + Math.cos(t * sp * 1.2 + u * 6 + off) * .07 * (u > .2 ? 1 : 0)) + sway, yy]); }
+    const pts = L.concat(R.reverse()); ctx.beginPath(); ctx.moveTo((pts[0][0] + pts[pts.length - 1][0]) / 2, pts[0][1]); for (let i = 0; i < pts.length; i++) { const p = pts[i], q = pts[(i + 1) % pts.length]; ctx.quadraticCurveTo(p[0], p[1], (p[0] + q[0]) / 2, (p[1] + q[1]) / 2); } ctx.closePath(); ctx.fillStyle = fill; ctx.fill();
+  };
+  const side = (dx, s, off) => { ctx.save(); ctx.translate(dx * r, r * .16); body(s, 2.1, lg(0, y - r * 1.4, 0, y + r * .8, [255, 74, 60], [255, 128, 52]), 1.25, off); ctx.restore(); };
+  side(-.52, .58, 1); side(.54, .54, 3.4);
+  body(1, 2.7, lg(0, y - r * 1.9, 0, y + r * .9, [242, 56, 56], [255, 104, 48], [255, 150, 52]), 1, 0);
+  body(.76, 2.45, lg(0, y - r * 1.2, 0, y + r * .8, [255, 128, 44], [255, 184, 58]), 1.2, .8);
+  body(.52, 2.2, lg(0, y - r * .7, 0, y + r * .6, [255, 204, 70], [255, 240, 140]), 1.45, 1.7);
+  if (r > 12) for (let i = 0; i < 2; i++) { const u = (now / 900 + i * .5 + ph) % 1; ctx.save(); ctx.globalAlpha = 1 - u; ell(x + Math.sin(u * 6 + i * 2 + ph) * r * .3, y - r * (1.75 + u * .8), r * .1 * (1 - u * .6), r * .17 * (1 - u * .6), [255, 134, 52]); ctx.restore(); }
+  if (faceOn) face(x, y + r * .3, r * .56, false);
+}
+function drawAnimal(k, x, y, r, now) {
+  if (r < 1) return; const bob = Math.sin(now / 180) * 3, col = { cat: [255, 184, 100], dog: [222, 172, 124], bunny: [250, 244, 252], chick: [255, 220, 80] }[k], ln = dk(col, .42);
+  ctx.save(); ctx.translate(x, y); ctx.scale(r / 50, r / 50); ctx.translate(0, bob);
+  const wv = Math.sin(now / 130) * .45; ctx.save(); ctx.translate(40, 22); ctx.rotate(.5 + wv); ctx.beginPath(); ctx.ellipse(0, -22, 10, 21, 0, 0, TAU); ctx.fillStyle = css(col); ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = css(ln); ctx.stroke(); if (k === 'cat' || k === 'dog') circle(0, -34, 5, [255, 170, 180]); ctx.restore();
+  put(bake('animal' + k, -72, -112, 72, 66, 2.4, () => {
+    const oval = (ex, ey, rx, ry, rot, c, l) => { ctx.beginPath(); ctx.ellipse(ex, ey, rx, ry, rot, 0, TAU); ctx.fillStyle = css(c); ctx.fill(); if (l) { ctx.lineWidth = 3; ctx.strokeStyle = css(l); ctx.stroke(); } };
+    if (k === 'cat') for (const s of [-1, 1]) { shape([[s * 46, -16], [s * 40, -62], [s * 10, -42]], css(col), ln, 3); shape([[s * 39, -26], [s * 36, -50], [s * 18, -40]], css([255, 166, 176])); }
+    if (k === 'bunny') for (const s of [-1, 1]) { oval(s * 18, -68, 12, 32, s * .14, col, ln); oval(s * 18, -66, 6, 23, s * .14, [255, 176, 200]); }
+    if (k === 'chick') for (const a of [-.35, 0, .35]) oval(a * 24, -54, 5, 12, a, col, ln);
+    circle(0, 0, 52, ln); ball(0, 0, 49, col);
+    if (k === 'dog') for (const s of [-1, 1]) oval(s * 45, -8, 14, 29, s * -.22, [164, 108, 78], [104, 66, 52]);
+    if (k === 'cat') { for (const d of [-12, 0, 12]) seg(d, -46, d * .8, -32, 5, [226, 134, 60]); for (const s of [-1, 1]) for (const d of [0, 9]) seg(s * 30, 12 + d, s * 52, 8 + d * 1.6, 2, ln); }
+    if (k === 'dog') oval(0, 14, 22, 17, 0, [255, 240, 220]);
+    for (const s of [-1, 1]) { circle(s * 18, -2, 7.5, [58, 40, 62]); circle(s * 18 - 2.5, -5, 2.8, WHITE); circle(s * 30, 14, 8, [255, 130, 150], 0, .5); }
+    if (k === 'chick') shape([[-10, 6], [10, 6], [0, 19]], css([255, 146, 50]), [196, 96, 30], 2.5); else { oval(0, 8, 5.5, 4, 0, k === 'bunny' ? [255, 132, 160] : [92, 60, 70]); ctx.beginPath(); ctx.arc(-6, 14, 6, 0, Math.PI); ctx.arc(6, 14, 6, Math.PI, 0, true); ctx.lineWidth = 2.6; ctx.strokeStyle = css([92, 60, 70]); ctx.stroke(); }
+  }));
+  ctx.restore();
+}
+function drawWindow(x, y, wr, f, now) {
+  const w = wr * 2, h = wr * 1.7, x0 = x - wr, y0 = y - h / 2, burn = f.out ? clamp(1 - (now - f.outT) / 800, 0, 1) : 1, b = 9 * K;
+  // 덧문
+  for (const s of [-1, 1]) { const sw = wr * .42, sx = s < 0 ? x0 - b - sw : x0 + w + b; box(sx, y0 - b, sw, h + b * 2, 5 * K, lg(sx, 0, sx + sw, 0, [112, 184, 150], [76, 146, 120]), [52, 104, 88], 2 * K); for (let i = 1; i < 8; i++) seg(sx + 5 * K, y0 - b + i * (h + b * 2) / 8, sx + sw - 5 * K, y0 - b + i * (h + b * 2) / 8, 2.5 * K, [52, 104, 88], .5); }
+  box(x0 - b, y0 - b, w + b * 2, h + b * 2, 8 * K, lg(0, y0, 0, y0 + h, [255, 255, 255], [226, 220, 238]), [150, 138, 170], 2.5 * K);
+  box(x0, y0, w, h, 5 * K, lg(0, y0, 0, y0 + h, lerpC([92, 160, 222], [120, 40, 40], burn), lerpC([190, 230, 252], [255, 140, 60], burn)));
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 5 * K); ctx.clip();
+  ctx.fillStyle = lg(0, y0, 0, y0 + h * .3, 'rgba(30,10,50,.4)', 'rgba(30,10,50,0)'); ctx.fillRect(x0, y0, w, h * .3);
+  const cc = lerpC([255, 150, 180], [255, 176, 110], burn); for (const s of [-1, 1]) { const e = x + s * wr; ctx.beginPath(); ctx.moveTo(e, y0); ctx.lineTo(x + s * wr * .25, y0); ctx.quadraticCurveTo(x + s * wr * .55, y0 + h * .5, x + s * wr * .82, y0 + h * .62); ctx.lineTo(x + s * wr * .7, y0 + h); ctx.lineTo(e, y0 + h); ctx.closePath(); ctx.fillStyle = lg(x + s * wr * .3, 0, e, 0, lt(cc, .3), cc, dk(cc, .2)); ctx.fill(); }
+  ctx.restore();
+  // 화분
+  const py = y0 + h + b; ell(x, py + 26 * K, wr * 1.05, 5 * K, [60, 30, 80], .2);
+  for (let i = 0; i < 7; i++) { const fx = x0 + (i + .5) * w / 7; ball(fx, py + 1 * K, 10 * K, [96, 178, 98]); } for (let i = 0; i < 6; i++) { const fx = x0 + (i + .8) * w / 6.6; ball(fx, py - 6 * K + (i % 2) * 5 * K, 7 * K, [[255, 120, 160], [255, 208, 80], [178, 146, 255]][i % 3]); }
+  box(x0 - 8 * K, py + 5 * K, w + 16 * K, 21 * K, 5 * K, lg(0, py, 0, py + 26 * K, [214, 142, 100], [156, 92, 66]), [116, 66, 52], 2 * K);
+}
+function drawWater() {   // 끊김 없이 이어지는 물줄기
+  ctx.save(); ctx.lineCap = 'round'; const L = .021;
+  for (const [w, c, a] of [[21, [70, 150, 255], .28], [13, [120, 196, 255], .6], [5, [240, 251, 255], .95]]) { ctx.globalAlpha = a; ctx.strokeStyle = css(c); for (const d of drops) { ctx.lineWidth = w * K * d.s * (.75 + d.t * 1.5); ctx.beginPath(); ctx.moveTo(d.x - d.vx * L, d.y - d.vy * L); ctx.lineTo(d.x, d.y); ctx.stroke(); } }
+  ctx.restore();
+}
+function drawNozzle(n) {
+  ctx.save(); ctx.translate(n.x, n.y); ctx.rotate(n.a); const c = HELMET[n.idx % 4];
+  box(-10 * K, 12 * K, 13 * K, 26 * K, 6 * K, lg(-10 * K, 0, 3 * K, 0, [96, 100, 134], [54, 56, 84]), [36, 36, 60], 2 * K);
+  box(-30 * K, -17 * K, 40 * K, 34 * K, 9 * K, lg(0, -17 * K, 0, 17 * K, lt(c, .5), c, dk(c, .28)), dk(c, .5), 3 * K);
+  shape([[10 * K, -13 * K], [50 * K, -8 * K], [50 * K, 8 * K], [10 * K, 13 * K]], lg(0, -13 * K, 0, 13 * K, [255, 255, 255], [196, 204, 226], [118, 124, 158]), [84, 88, 120], 2.5 * K);
+  box(46 * K, -12 * K, 11 * K, 24 * K, 4 * K, lg(0, -12 * K, 0, 12 * K, [255, 232, 130], [224, 150, 30]), [150, 92, 20], 2.5 * K);
+  ctx.restore();
+}
+function drawFireScene(now) {
+  const alive = fires.filter(f => !f.out).length, heat = alive / Math.max(1, fires.length);
+  dusk = dusk == null ? heat : lerp(dusk, heat, .06);
+  ctx.drawImage(facade().hi, 0, 0, W, H);
+  for (const f of fires) { const [x, y] = firePos(f); if (f.fy > .2) drawWindow(x, y, Math.min(W, H) * .12, f, now); }
+  // 해 질 녘처럼 살짝 어둡게 → 불을 끌수록 환해져요
+  if (dusk > .01) { ctx.fillStyle = lg(0, 0, 0, H, css([52, 30, 104], .5 * dusk), css([96, 40, 96], .3 * dusk)); ctx.fillRect(0, 0, W, H); }
+  for (const f of fires) if (!f.out) { const [x, y] = firePos(f), fl = 1 + Math.sin(now / 85 + f.ph) * .05; glow('fire', [255, 140, 50], x, y - fireR(f) * .4, fireR(f) * 4.6 * fl, .75); }
+  if (doneT > 0) { const k = clamp((now - doneT - 500) / 1200, 0, 1); if (k > 0) { ctx.save(); ctx.lineWidth = 15 * K; ['#ff7a8a', '#ffb060', '#ffe070', '#8fe08a', '#7ac4ff', '#b79bff'].forEach((c, i) => { ctx.globalAlpha = .62; ctx.strokeStyle = c; ctx.beginPath(); ctx.arc(W / 2, H * 1.02, Math.min(W * .46, H * .92) - i * 15 * K, Math.PI, Math.PI * (1 + easeOut(k))); ctx.stroke(); }); ctx.restore(); } }
+  // 소방차
+  const ts = Math.min(W, H * 1.7) / 2500, tx = W * .012, ty = H * .965;
+  ctx.save(); ctx.translate(tx, ty); ctx.scale(ts, ts); put(parkedTruck()); if (Math.floor(now / 190) % 2) glow('siren1', [72, 136, 255], 357, -215, 130, .9); ctx.restore();
+  for (const s of smoke) { const t = clamp((now - s.t0) / s.life, 0, 1); if (now >= s.t0) puff(s.x + Math.sin(t * 4 + s.r) * 14 * K, s.y - t * 170 * K, s.r * (1.1 + t * 1.8), s.white, (s.white ? 1 : .75) * (1 - t) * Math.min(1, t * 8)); }
+  // 호스 (소방차 → 손)
+  const r = fireRect(), reel = [tx + 90 * ts, ty - 60 * ts], nzs = hoses.concat([mouseHs]).filter(h => h.grabbing && h.nozzle).map(h => h.nozzle);
+  for (const n of nzs) {
+    const c = HELMET[n.idx % 4], ca = Math.cos(n.a), sa = Math.sin(n.a), nx = n.x - ca * 26 * K, ny = n.y - sa * 26 * K, wob = Math.sin(now / 140 + n.idx) * 5 * K;
+    const path = () => { ctx.beginPath(); ctx.moveTo(reel[0], reel[1]); ctx.bezierCurveTo(reel[0] + W * .1, H * 1.03 + wob, nx - ca * 190 * K, H * .99 - wob, nx - ca * 70 * K, ny - sa * 70 * K + 44 * K); ctx.quadraticCurveTo(nx - ca * 30 * K, ny - sa * 30 * K, nx, ny); };
+    ctx.lineCap = 'round'; for (const [w, col, a, oy] of [[32, [30, 16, 60], .22, 7], [28, dk(c, .45), 1, 0], [22, c, 1, 0], [6, WHITE, .5, -5]]) { ctx.save(); ctx.translate(0, oy * K); path(); ctx.lineWidth = w * K; ctx.strokeStyle = css(col, a); ctx.stroke(); ctx.restore(); }
+  }
+  drawPerson(r, false);
+  // 불꽃 / 동물 친구
+  for (const f of fires) {
+    const [x, y] = firePos(f), wr = Math.min(W, H) * .12;
+    if (!f.out) drawFlame(x + (now - f.hitT < 100 ? rnd(-3, 3) * K : 0), y, fireR(f), now, f.hp, true, f.ph);
+    else { const k = clamp((now - f.outT) / 600, 0, 1), pop = easeOut(k) * (1 + Math.sin(k * Math.PI) * .25); drawAnimal(f.animal, x, y + (1 - easeOut(k)) * 40 * K, wr * .55 * pop, now); if (now - f.outT < 2200) outlined('고마워요!', x, f.fy < .2 ? y + wr * .85 : y - wr * 1.2, 32 * K, [255, 104, 144], WHITE, 8 * K); }
+  }
+  for (const e of embers) { const t = clamp((now - e.t0) / e.life, 0, 1); glow('ember', [255, 190, 80], e.x, e.y, (13 - t * 8) * K, 1 - t); circle(e.x, e.y, (3 - t * 2) * K, [255, 244, 190], 0, 1 - t); }
+  drawWater();
+  for (const n of nzs) { drawNozzle(n); const mx = n.x + Math.cos(n.a) * 62 * K, my = n.y + Math.sin(n.a) * 62 * K; for (let i = 0; i < 3; i++) puff(mx + rnd(-6, 6) * K, my + rnd(-6, 6) * K, rnd(9, 16) * K, true, .8); }
+  for (const f of fires) if (!f.out && now - f.hitT < 120) { const [x, y] = firePos(f); for (let i = 0; i < 2; i++) puff(x + rnd(-.7, .7) * fireR(f), y + rnd(-.6, .6) * fireR(f), rnd(18, 32) * K, true, .7); }
+  // 안내
+  if (doneT > 0) {
+    const k = clamp((now - doneT - 800) / 500, 0, 1);
+    if (k > 0) { ctx.save(); ctx.translate(W / 2 - 300 * K, H - 66 * K); ctx.scale(easeOut(k) * .8, easeOut(k) * .8); circle(0, 0, 70 * K, [255, 214, 90]); circle(0, 0, 70 * K, WHITE, 8 * K); star5(0, -6 * K, 40 * K, [236, 60, 64]); text('119', 0, 34 * K, 22 * K, [200, 40, 50]); ctx.restore(); outlined('멋진 소방관이에요!', W / 2, H - 60 * K, 54 * K, [255, 120, 80], WHITE, 12 * K); }
+  } else if (!grabbing && now - modeT > 2500) {
+    const msg = '두 손을 모아서 호스를 잡아요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H - 70 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H - 69 * K, 30 * K, INK);
+  }
+  if (now - modeT < 2500) { const k = clamp((now - modeT) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H - 70 * K); ctx.scale(easeOut(k), easeOut(k)); outlined('불을 꺼 주세요!', 0, 0, 70 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); }
+  for (let i = 0; i < fires.length; i++) { const f = fires[i], x = 300 * K + i * 52 * K; if (f.out) { circle(x, 40 * K, 20 * K, WHITE); star5(x, 40 * K, 14 * K, [255, 206, 60]); } else drawFlame(x, 46 * K, 16 * K, now, 1, false, f.ph); }
+
+}
+let dusk = null;
+// 장면 바뀔 때 동그랗게 열리기
+function drawIris(now) { const k = clamp((now - modeT) / 750, 0, 1); if (k >= 1) return; const R = Math.hypot(W, H) / 2 * easeOut(k); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.arc(W / 2, H / 2, R, 0, TAU, true); ctx.fillStyle = mode === 'fire' ? '#ff8a5c' : '#5aa9f0'; ctx.fill('evenodd'); }
+function drawHelmet(r, idx) {   // 소방관 모자 (사람마다 색이 달라요)
+  const i = (idx || 0) % 4, e1 = P(r, 7), e2 = P(r, 8), ew = Math.hypot(e1[0] - e2[0], e1[1] - e2[1]), s = Math.max(14, ew * 1.25), tilt = Math.atan2(e2[1] - e1[1], e2[0] - e1[0]);
+  ctx.save(); ctx.translate((e1[0] + e2[0]) / 2, Math.min(e1[1], e2[1]) - s * .42); ctx.rotate(e2[0] > e1[0] ? tilt : tilt + Math.PI); ctx.scale(s / 100, s / 100);
+  put(bake('helmet' + i, -108, -72, 108, 62, 2, () => {
+    const c = HELMET[i], ln = dk(c, .5);
+    ctx.beginPath(); ctx.ellipse(0, 28, 98, 23, 0, 0, TAU); ctx.fillStyle = lg(0, 5, 0, 51, lt(c, .12), dk(c, .3)); ctx.fill(); ctx.lineWidth = 5; ctx.strokeStyle = css(ln); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(0, 24, 66, 80, 0, Math.PI, 0); ctx.quadraticCurveTo(0, 42, -66, 24); ctx.closePath(); const g = ctx.createRadialGradient(-22, -26, 6, 0, 4, 88); g.addColorStop(0, css(lt(c, .5))); g.addColorStop(.45, css(c)); g.addColorStop(1, css(dk(c, .3))); ctx.fillStyle = g; ctx.fill(); ctx.stroke();
+    for (const x of [-34, 34]) { ctx.beginPath(); ctx.moveTo(x, 27); ctx.quadraticCurveTo(x * .95, -30, x * .2, -53); ctx.lineWidth = 5; ctx.strokeStyle = css(dk(c, .28)); ctx.stroke(); }
+    box(-7, -64, 14, 40, 7, lg(-7, 0, 7, 0, lt(c, .55), c), ln, 3); ell(-34, -16, 9, 17, WHITE, .55);
+    shape([[-25, -22], [0, -31], [25, -22], [22, 14], [0, 28], [-22, 14]], lg(0, -31, 0, 28, [255, 244, 160], [255, 190, 50]), [180, 110, 20], 4); star5(0, -2, 14, [226, 44, 52]);
+  })); ctx.restore();
+}
 // ============================================================
 // 운전: 원근감 있는 굽은 길 (레이싱 게임 방식)
 // ============================================================
@@ -242,116 +579,21 @@ function updateDrive(now, dt) {
   if (fireSeg < 0 && driveT > nextFireAt) { fireSeg = (Math.floor(pos / SEG) + 120) % segs.length; segs[fireSeg].sprites.push({ k: 'fire', off: -2.1 }); Snd.alarm(); }
   if (fireSeg >= 0) {
     const dseg = (fireSeg - Math.floor(pos / SEG) + segs.length) % segs.length;
-    if (dseg < 16) arriveStop = true;
+    if (dseg < 24 + 48 * sp * sp || dseg > segs.length - 60) arriveStop = true;   // 집 앞에 딱 서도록 미리 브레이크
     if (arriveStop && speed < MAXSPD * .03) { Snd.setEngine(false, 0); startFire(now); }
   }
 }
-function drawDrive(now) {
-  const hz = H * .44, sp = speed / MAXSPD;
-  // 하늘, 해, 구름, 산 (커브 따라 옆으로)
-  let g = ctx.createLinearGradient(0, 0, 0, hz); g.addColorStop(0, '#7cc6ff'); g.addColorStop(1, '#d9f0ff'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, hz + 2);
-  const so = skyOff * W;
-  circle(W * .8 - so * .2, hz * .3, 44 * K, [255, 236, 150], 0, .9); circle(W * .8 - so * .2, hz * .3, 64 * K, [255, 236, 150], 0, .25);
-  for (let i = 0; i < 6; i++) { const cx = (((i * 290 - so * .4 - now * .01) % (W + 400)) + W + 400) % (W + 400) - 200, cy = hz * (.18 + (i % 3) * .16); ell(cx, cy, 80 * K, 24 * K, WHITE, .95); ell(cx + 34 * K, cy - 14 * K, 46 * K, 28 * K, WHITE, .95); ell(cx - 30 * K, cy - 8 * K, 36 * K, 20 * K, WHITE, .95); }
-  const hills = (amp, per, off, col, y0) => { ctx.beginPath(); ctx.moveTo(0, hz + 2); for (let x = 0; x <= W + 10; x += 10) { const t = (x + off) / per; ctx.lineTo(x, y0 - amp * (Math.sin(t) * .6 + Math.sin(t * 2.3 + 1) * .4 + 1) * .5); } ctx.lineTo(W, hz + 2); ctx.closePath(); ctx.fillStyle = css(col); ctx.fill(); };
-  hills(hz * .45, 260 * K, so * .3, [170, 196, 230], hz);
-  hills(hz * .28, 170 * K, so * .6, [150, 210, 150], hz);
-  // 길
-  const baseI = Math.floor(pos / SEG), basePct = (pos % SEG) / SEG, base = segs[baseI % segs.length];
-  let x = 0, dx = -(base.curve * basePct), maxy = H; const sprites = [];
-  const camX = playerX * ROADW, camZ = pos - (0);
-  ctx.fillStyle = '#8fd17a'; ctx.fillRect(0, hz, W, H - hz);
-  for (let n = 0; n < DRAWN; n++) {
-    const s = segs[(baseI + n) % segs.length], looped = (baseI + n) >= segs.length, z1 = (baseI + n) * SEG - (looped ? 0 : 0);
-    const zz = z1 - pos + (n === 0 ? 0 : 0);
-    const p1 = project({ x: 0, y: 0, z: (baseI + n) * SEG }, camX - x, CAMH, pos), p2 = project({ x: 0, y: 0, z: (baseI + n + 1) * SEG }, camX - x - dx, CAMH, pos);
-    x += dx; dx += s.curve;
-    s.screen = p1; s.clip = maxy;
-    if (p1.cz <= DEPTH * 50 || p2.y >= maxy) { sprites.push([s, p1, maxy]); continue; }
-    const fog = clamp(n / DRAWN, 0, 1);
-    const grass = s.c ? [150, 214, 132] : [139, 205, 122], rumble = s.c ? [255, 255, 255] : [240, 80, 80], road = s.c ? [150, 152, 170] : [143, 145, 163];
-    const quad = (x1, y1, w1, x2, y2, w2, c) => { poly([[x1 - w1, y1], [x1 + w1, y1], [x2 + w2, y2], [x2 - w2, y2]], mixFog(c, fog)); };
-    ctx.fillStyle = css(mixFog(grass, fog)); ctx.fillRect(0, p2.y, W, p1.y - p2.y + 1);
-    quad(p1.x, p1.y, p1.w * 1.15, p2.x, p2.y, p2.w * 1.15, rumble);
-    quad(p1.x, p1.y, p1.w, p2.x, p2.y, p2.w, road);
-    if (s.c) for (const ln of [-.33, .33]) quad(p1.x + p1.w * ln, p1.y, p1.w * .025, p2.x + p2.w * ln, p2.y, p2.w * .025, [255, 240, 170]);
-    sprites.push([s, p1, maxy]);
-    maxy = p2.y;
-  }
-  // 길가 물건 (먼 것부터)
-  for (let i = sprites.length - 1; i >= 0; i--) {
-    const [s, p, clipY] = sprites[i]; if (p.cz <= DEPTH * 50 || i < 3) continue;
-    for (const sp2 of s.sprites) {
-      if (sp2.got) continue;
-      const sx = p.x + p.w * sp2.off, sy = p.y, sc = p.w / 220;
-      if (sc < .02) continue;
-      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, clipY); ctx.clip();
-      drawRoadSprite(sp2, sx, sy, sc, now);
-      ctx.restore();
-    }
-  }
-  // 소방차 (뒷모습)
-  const tsc = Math.min(W, H * 1.7) / 1350, sh = shake ? rnd(-3, 3) * K : 0;
-  drawTruckRear(W / 2 + steer * 18 * K + sh, H - 18 * K + Math.abs(sh), tsc, steer, now, sp);
-  // 핸들
-  const wr = 50 * K, wx = 24 * K + wr, wy = H - wr - 24 * K;
-  ctx.save(); ctx.translate(wx, wy); ctx.rotate(steer * 1.2); circle(0, 0, wr, [60, 60, 80], 12 * K); circle(0, 0, wr * .3, [80, 80, 100]); seg(-wr, 0, -wr * .3, 0, 11 * K, [60, 60, 80]); seg(wr * .3, 0, wr, 0, 11 * K, [60, 60, 80]); seg(0, wr * .3, 0, wr, 11 * K, [60, 60, 80]); circle(0, -wr, 8 * K, [255, 90, 90]); star5(0, 0, wr * .18, [255, 214, 90]); ctx.restore();
-  drawPerson(pipRect(), true);
-  if (arriveStop) { const k = clamp((now - (window.__arrT || (window.__arrT = now))) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H * .2); ctx.scale(easeOut(k), easeOut(k)); outlined('불이야! 도착!', 0, 0, 80 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); } else window.__arrT = 0;
-  if (now - modeT < 4500 && !arriveStop) { const msg = '두 손으로 핸들을 잡고 기울여요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, 100 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .9); text(msg, W / 2, 101 * K, 30 * K, INK); }
-}
-const FOGC = [217, 240, 255];
-function mixFog(c, f) { const t = Math.max(0, f - .55) * 1.2; return [lerp(c[0], FOGC[0], t), lerp(c[1], FOGC[1], t), lerp(c[2], FOGC[2], t)]; }
-function drawRoadSprite(sp, x, y, s, now) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
-  ell(0, 0, 60, 14, [0, 0, 0], .12);
-  if (sp.k === 'tree') { rrect(-10, -90, 20, 90, 6, [160, 112, 82]); circle(0, -130, 62, [96, 182, 104]); circle(-38, -104, 42, [110, 196, 112]); circle(36, -108, 44, [118, 204, 118]); circle(-14, -150, 32, [140, 220, 136], 0, .7); }
-  else if (sp.k === 'pine') { rrect(-9, -40, 18, 40, 5, [150, 104, 78]); for (let i = 0; i < 3; i++) poly([[-60 + i * 10, -40 - i * 50], [60 - i * 10, -40 - i * 50], [0, -110 - i * 50]], [86 + i * 14, 170 + i * 10, 110]); }
-  else if (sp.k === 'bush') { circle(-26, -26, 32, [110, 196, 112]); circle(20, -30, 38, [124, 206, 120]); circle(0, -50, 30, [140, 220, 136]); circle(-10, -40, 6, [255, 170, 196]); circle(24, -50, 6, [255, 236, 120]); }
-  else if (sp.k === 'flower') { for (let i = 0; i < 5; i++) { const fx = (i - 2) * 20, c = pick([[255, 150, 186], [255, 214, 90], [190, 160, 255]]); seg(fx, 0, fx, -30, 4, [100, 180, 100]); circle(fx, -34, 9, c); circle(fx, -34, 4, [255, 255, 255]); } }
-  else if (sp.k === 'lamp') { rrect(-5, -180, 10, 180, 4, [120, 120, 150]); rrect(-5, -184, 44, 10, 5, [120, 120, 150]); ell(36, -172, 14, 8, [255, 240, 170]); }
-  else if (sp.k === 'house') { const w = 170, h = 120; rrect(-w / 2, -h, w, h, 10, sp.col); poly([[-w * .62, -h + 4], [w * .62, -h + 4], [0, -h - 90]], [226, 104, 96]); rrect(-18, -64, 36, 64, 8, [160, 112, 82]); for (const sx of [-1, 1]) { rrect(sx * 52 - 20, -94, 40, 34, 6, [160, 210, 250]); rrect(sx * 52 - 20, -94, 40, 34, 6, WHITE, 4); } }
-  else if (sp.k === 'star') { const b = Math.sin(now / 180 + x) * 10; ell(0, 0, 34, 9, [0, 0, 0], .1); star5(0, -70 + b, 42, [255, 206, 50]); star5(-8, -78 + b, 14, [255, 246, 190]); }
-  else if (sp.k === 'fire') { const w = 380, h = 260; rrect(-w / 2, -h, w, h, 14, [255, 222, 186]); poly([[-w * .6, -h + 4], [w * .6, -h + 4], [0, -h - 150]], [226, 104, 96]); for (const sx of [-1, 0, 1]) { rrect(sx * 120 - 36, -h + 60, 72, 64, 8, [255, 190, 120]); drawFlame(sx * 120, -h + 70, 48, now, 1, false, sx); } drawFlame(30, -h - 70, 60, now, 1, false, 2); for (let i = 0; i < 5; i++) { const t = (now / 1500 + i / 5) % 1; circle(30 + Math.sin(t * 5 + i) * 30, -h - 150 - t * 260, 30 + t * 60, [120, 110, 120], 0, .35 * (1 - t)); } }
-  ctx.restore();
-}
-function drawTruckRear(x, y, s, st, now, sp) {
-  ctx.save(); ctx.translate(x, y); ctx.scale(s, s); ctx.rotate(st * .05);
-  const bob = Math.sin(now / 70) * 2 * sp;
-  ell(0, 0, 230, 26, [0, 0, 0], .22);
-  // 바퀴
-  for (const sx of [-1, 1]) { rrect(sx * 165 - 38, -70, 76, 74, 18, [50, 50, 66]); for (let i = 0; i < 3; i++) { const yy = -60 + ((now * sp * .4 + i * 22) % 66); seg(sx * 165 - 30, yy, sx * 165 + 30, yy, 4, [80, 80, 100]); } }
-  ctx.translate(0, bob);
-  // 차체
-  rrect(-205, -330, 410, 280, 30, [232, 56, 60]);
-  rrect(-205, -330, 410, 280, 30, [180, 36, 44], 6);
-  rrect(-205, -150, 410, 34, 0, [255, 255, 255]); rrect(-205, -150, 410, 34, 0, [255, 214, 90], 0, .0);
-  for (let i = 0; i < 10; i++) rrect(-205 + i * 41, -150, 20, 34, 0, [236, 70, 70]);
-  // 뒷문
-  rrect(-150, -300, 145, 140, 14, [244, 84, 84]); rrect(5, -300, 145, 140, 14, [244, 84, 84]); rrect(-150, -300, 145, 140, 14, [190, 40, 48], 4); rrect(5, -300, 145, 140, 14, [190, 40, 48], 4);
-  rrect(-40, -240, 20, 30, 6, [220, 220, 235]); rrect(20, -240, 20, 30, 6, [220, 220, 235]);
-  // 호스 릴
-  circle(-78, -230, 44, [200, 40, 48]); circle(-78, -230, 30, [236, 236, 245]); circle(-78, -230, 10, [140, 140, 160]); for (let r = 32; r < 44; r += 6) circle(-78, -230, r, [255, 110, 100], 3);
-  rrect(40, -270, 90, 50, 10, [255, 214, 90]); text('119', 85, -244, 34, [200, 40, 50]);
-  // 범퍼, 후미등
-  rrect(-215, -112, 430, 40, 14, [190, 190, 210]); rrect(-215, -112, 430, 12, 6, [230, 230, 240]);
-  for (const sx of [-1, 1]) { rrect(sx * 182 - 18, -150, 36, 56, 10, [255, 80, 80]); rrect(sx * 182 - 18, -150, 36, 22, 8, [255, 190, 80]); }
-  // 사다리
-  rrect(-160, -372, 320, 18, 9, [230, 230, 240]); rrect(-160, -398, 320, 14, 7, [210, 210, 225]); for (let i = 0; i < 8; i++) rrect(-150 + i * 42, -398, 10, 40, 4, [240, 240, 250]);
-  // 경광등
-  const on = sirenOn ? Math.floor(now / 160) % 2 : -1;
-  rrect(-190, -352, 70, 26, 12, on === 0 ? [255, 70, 70] : [235, 140, 140]); rrect(120, -352, 70, 26, 12, on === 1 ? [80, 150, 255] : [150, 180, 230]);
-  if (on >= 0) { ctx.save(); ctx.globalCompositeOperation = 'lighter'; const gx = on === 0 ? -155 : 155, gr = ctx.createRadialGradient(gx, -340, 5, gx, -340, 160); gr.addColorStop(0, on === 0 ? 'rgba(255,60,60,.7)' : 'rgba(80,140,255,.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = gr; ctx.fillRect(gx - 160, -500, 320, 320); ctx.restore(); }
-  // 배기 연기
-  if (sp > .05) for (let i = 0; i < 3; i++) { const t = ((now / 500) + i / 3) % 1; circle(-150 - t * 40, -70 - t * 40, 10 + t * 26, [220, 220, 230], 0, .5 * (1 - t)); }
-  ctx.restore();
-}
+
+
+
+
+
 
 // ============================================================
 // 불 끄기
 // ============================================================
 function startFire(now) {
-  mode = 'fire'; modeT = now; doneT = -1; drops = []; embers = []; smoke = []; houseKind = (houseKind + 1) % 3;
+  mode = 'fire'; modeT = now; dusk = null; doneT = -1; drops = []; embers = []; smoke = []; houseKind = (houseKind + 1) % 3;
   const spots = [[.14, .38], [.86, .38], [.5, .17], [.86, .72]];
   const nF = Math.min(4, 2 + Math.max(1, people.length));
   fires = spots.slice(0, 2).concat(spots.slice(2).sort(() => Math.random() - .5).slice(0, nF - 2)).map(([fx, fy]) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU), hitT: 0 }));
@@ -388,16 +630,17 @@ function updateFire(now, dt) {
     hs.aim = hs.aim + ((((dir - hs.aim) % TAU) + TAU * 1.5) % TAU - Math.PI) * Math.min(1, dt * 12);
     hs.nozzle = { x: tip[0], y: tip[1], a: hs.aim, idx };
     const L = 46 * K, nx = tip[0] + Math.cos(hs.aim) * L, ny = tip[1] + Math.sin(hs.aim) * L;
-    for (let i = 0; i < 5; i++) { const a = hs.aim + rnd(-.04, .04), v = rnd(1150, 1300) * K; drops.push({ x: nx, y: ny, px: nx, py: ny, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: 0, s: rnd(.7, 1.3) }); }
+    hs.acc = (hs.acc || 0) + dt * 130; const cnt = doneT > 0 ? 0 : Math.floor(hs.acc); hs.acc -= Math.floor(hs.acc);
+    for (let i = 0; i < cnt; i++) { const a = hs.aim + rnd(-.018, .018), v = rnd(1190, 1260) * K, lead = dt * (i + Math.random() * .3) / cnt; drops.push({ x: nx + Math.cos(a) * v * lead, y: ny + Math.sin(a) * v * lead, px: nx, py: ny, vx: Math.cos(a) * v, vy: Math.sin(a) * v, t: lead, s: rnd(.8, 1.2) }); }
   }
   grabbing = active.length > 0; nozzle = active.length ? active[0][0].nozzle : null;
-  Snd.setWater(grabbing);
+  Snd.setWater(grabbing && doneT < 0);
   for (const d of drops) {
     d.t += dt; d.px = d.x; d.py = d.y; d.vy += 260 * K * dt; d.x += d.vx * dt; d.y += d.vy * dt;
     for (const f of fires) if (!f.out) {
       const fp = firePos(f), fr = fireR(f);
       if (Math.hypot(d.x - fp[0], d.y - fp[1]) < fr * 1.4) {
-        f.hp -= .0028; f.hitT = now; d.dead = true;
+        f.hp -= .0042; f.hitT = now; d.dead = true;
         if (Math.random() < .3) parts.push({ x: d.x, y: d.y, vx: rnd(-160, 160) * K, vy: rnd(-260, -60) * K, t0: now, life: 450, k: 'c', col: [210, 236, 255], r: rnd(5, 10) * K });
         if (Math.random() < .08) smoke.push({ x: fp[0] + rnd(-20, 20) * K, y: fp[1] - fr, r: rnd(14, 24) * K, t0: now, life: 1200, white: true });
         if (f.hp <= 0) { f.out = true; f.outT = now; Snd.steam(); for (let i = 0; i < 10; i++) smoke.push({ x: fp[0] + rnd(-40, 40) * K, y: fp[1] + rnd(-30, 10) * K, r: rnd(20, 36) * K, t0: now + i * 40, life: 1800, white: true }); burst(fp[0], fp[1], 14, [[255, 214, 90], [255, 255, 255], [190, 226, 255]], 300, ['s', 'c']); }
@@ -412,111 +655,11 @@ function updateFire(now, dt) {
   if (doneT < 0 && fires.length && fires.every(f => f.out)) { doneT = now; badges++; Snd.setWater(false); setTimeout(() => { Snd.win(); burst(W / 2, 150 * K, 70); }, 900); }
   if (doneT > 0 && now - doneT > 5200) { grabbing = false; for (const hs of hoses) hs.grabbing = false; startDrive(now); }
 }
-function drawFlame(x, y, r, now, life, faceOn, ph) {
-  ph = ph || 0; const t = now / 110 + ph;
-  const tongue = (ox, s, c, sp) => { const w1 = Math.sin(t * sp + ox) * .12, w2 = Math.cos(t * sp * 1.3 + ox) * .1, hh = 1.5 + Math.sin(t * sp * .7 + ox * 3) * .18;
-    ctx.beginPath(); const X = x + ox * r; ctx.moveTo(X + w1 * r * s, y - r * hh * s); ctx.bezierCurveTo(X + r * (.5 + w1) * s, y - r * .8 * s, X + r * 1.0 * s, y - r * .15 * s, X + r * .85 * s, y + r * .35 * s); ctx.bezierCurveTo(X + r * .7 * s, y + r * .95 * s, X - r * .7 * s, y + r * .95 * s, X - r * .85 * s, y + r * .35 * s); ctx.bezierCurveTo(X - r * 1.0 * s, y - r * .15 * s, X - r * (.5 - w2) * s, y - r * .8 * s, X + w1 * r * s, y - r * hh * s); ctx.fillStyle = css(c); ctx.fill(); };
-  tongue(-.45, .62, [255, 110, 70], 1.3); tongue(.45, .6, [255, 110, 70], 1.1);
-  tongue(0, 1.08, [255, 104, 64], 1); tongue(0, .84, [255, 160, 64], 1.2); tongue(0, .56, [255, 222, 110], 1.4); tongue(0, .3, [255, 250, 210], 1.6);
-  if (faceOn) face(x, y + r * .28, r * .5, false);
-}
-function drawAnimal(k, x, y, r, now) {
-  const bob = Math.sin(now / 180) * r * .08, col = { cat: [255, 196, 120], dog: [214, 170, 130], bunny: [255, 255, 255], chick: [255, 226, 90] }[k];
-  ctx.save(); ctx.translate(x, y + bob);
-  if (k === 'cat') for (const s of [-1, 1]) poly([[s * r * .85, -r * .3], [s * r * .75, -r * 1.05], [s * r * .25, -r * .75]], col);
-  if (k === 'dog') for (const s of [-1, 1]) ell(s * r * .85, -r * .1, r * .3, r * .55, [170, 120, 90]);
-  if (k === 'bunny') for (const s of [-1, 1]) { ell(s * r * .35, -r * 1.05, r * .2, r * .55, col); ell(s * r * .35, -r * 1.0, r * .1, r * .4, [255, 190, 210]); }
-  circle(0, 0, r, col); circle(0, 0, r, [255, 255, 255], 3 * K, .8);
-  if (k === 'chick') poly([[-r * .2, r * .05], [r * .2, r * .05], [0, r * .3]], [255, 150, 60]);
-  face(0, 0, r * .8, true);
-  // 흔드는 손
-  const wv = Math.sin(now / 150) * .5; ctx.save(); ctx.translate(r * .9, r * .3); ctx.rotate(-1 + wv); ell(0, -r * .3, r * .16, r * .32, col); ctx.restore();
-  ctx.restore();
-}
-function drawWindow(x, y, wr, f, now) {
-  const w = wr * 2, h = wr * 1.7, x0 = x - wr, y0 = y - h / 2;
-  const burning = !f.out, glow = burning ? 1 : clamp(1 - (now - f.outT) / 800, 0, 1);
-  rrect(x0 - 10 * K, y0 - 10 * K, w + 20 * K, h + 20 * K, 12 * K, [255, 255, 255]);
-  const g = ctx.createLinearGradient(0, y0, 0, y0 + h); g.addColorStop(0, css(lerpC([170, 214, 250], [255, 170, 90], glow))); g.addColorStop(1, css(lerpC([140, 196, 240], [255, 120, 70], glow))); ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(x0, y0, w, h, 8 * K); ctx.fill();
-  // 커튼
-  for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(x + s * wr, y0); ctx.quadraticCurveTo(x + s * wr * .55, y0 + h * .5, x + s * wr * .75, y0 + h); ctx.lineTo(x + s * wr, y0 + h); ctx.closePath(); ctx.fillStyle = css(burning ? [255, 200, 160] : [255, 190, 210], .9); ctx.fill(); }
-  seg(x, y0, x, y0 + h, 6 * K, WHITE); seg(x0, y, x0 + w, y, 6 * K, WHITE, .0);
-  // 창틀 화분
-  rrect(x0 - 16 * K, y0 + h + 6 * K, w + 32 * K, 22 * K, 6 * K, [180, 120, 90]);
-  for (let i = 0; i < 5; i++) { const fx = x0 + (i + .5) * w / 5; circle(fx, y0 + h + 2 * K, 10 * K, burning ? [140, 120, 100] : [[255, 150, 186], [255, 214, 90], [190, 160, 255]][i % 3]); }
-}
+
+
+
 const lerpC = (a, b, t) => [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
-function drawFireScene(now) {
-  // 하늘
-  const smokeAmt = fires.filter(f => !f.out).length / Math.max(1, fires.length);
-  let g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, css(lerpC([140, 206, 255], [255, 196, 160], smokeAmt * .6))); g.addColorStop(1, css(lerpC([220, 240, 255], [255, 228, 200], smokeAmt * .6))); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  // 집 (2층)
-  const wallC = [[255, 232, 200], [222, 236, 255], [236, 226, 255]][houseKind], roofC = [[214, 92, 84], [90, 130, 200], [150, 110, 200]][houseKind];
-  const hx0 = W * .02, hy0 = H * .2, hw = W * .96, hh = H * .8;
-  rrect(hx0, hy0, hw, hh + 20, 18 * K, wallC);
-  for (let yy = hy0 + 30 * K; yy < H; yy += 26 * K) seg(hx0, yy, hx0 + hw, yy, 2 * K, [0, 0, 0], .04);
-  // 지붕 기와
-  poly([[-W * .03, hy0 + 8 * K], [W * 1.03, hy0 + 8 * K], [W * .78, -H * .05], [W * .22, -H * .05]], roofC);
-  for (let row = 0; row < 4; row++) { const yy = hy0 + 8 * K - row * H * .07; for (let xx = -20; xx < W + 40; xx += 44 * K) { ctx.beginPath(); ctx.arc(xx + (row % 2) * 22 * K, yy, 22 * K, 0, Math.PI); ctx.fillStyle = css(lerpC(roofC, [0, 0, 0], .12)); ctx.fill(); } }
-  // 불빛 번짐
-  ctx.save(); ctx.globalCompositeOperation = 'lighter';
-  for (const f of fires) if (!f.out) { const [x, y] = firePos(f), rr = fireR(f) * (3.2 + Math.sin(now / 90 + f.ph) * .2), gr = ctx.createRadialGradient(x, y, 0, x, y, rr); gr.addColorStop(0, 'rgba(255,150,60,.45)'); gr.addColorStop(1, 'rgba(255,120,40,0)'); ctx.fillStyle = gr; ctx.fillRect(x - rr, y - rr, rr * 2, rr * 2); }
-  ctx.restore();
-  // 창문
-  for (const f of fires) { const [x, y] = firePos(f), wr = Math.min(W, H) * .12; if (f.fy > .2) drawWindow(x, y, wr, f, now); }
-  // 땅
-  g = ctx.createLinearGradient(0, H * .9, 0, H); g.addColorStop(0, '#c9c9d6'); g.addColorStop(1, '#b4b4c4'); ctx.fillStyle = g; ctx.fillRect(0, H * .92, W, H * .08);
-  // 옆에 세운 소방차
-  ctx.save(); ctx.translate(-W * .04, H * .98); const ts = Math.min(W, H * 1.7) / 2300; ctx.scale(ts, ts);
-  rrect(0, -260, 360, 230, 28, [232, 56, 60]); rrect(250, -250, 110, 120, 20, [200, 236, 255]); rrect(0, -150, 360, 30, 0, WHITE); for (let i = 0; i < 9; i++) rrect(i * 40, -150, 20, 30, 0, [236, 70, 70]);
-  circle(80, -20, 44, [50, 50, 66]); circle(80, -20, 18, [190, 190, 210]); circle(280, -20, 44, [50, 50, 66]); circle(280, -20, 18, [190, 190, 210]);
-  rrect(-20, -300, 300, 18, 9, [230, 230, 240]); for (let i = 0; i < 7; i++) rrect(-10 + i * 42, -316, 10, 34, 4, [240, 240, 250]);
-  circle(60, -200, 40, [200, 40, 48]); circle(60, -200, 26, [236, 236, 245]);
-  ctx.restore();
-  // 연기 (뒤)
-  for (const s of smoke) { const t = clamp((now - s.t0) / s.life, 0, 1); if (t <= 0) continue; circle(s.x + Math.sin(t * 4 + s.r) * 10 * K, s.y - t * 160 * K, s.r * (1 + t * 1.5), s.white ? [255, 255, 255] : [130, 120, 130], 0, (s.white ? .7 : .4) * (1 - t)); }
-  // 아이
-  const r = fireRect();
-  // 호스: 소방차 릴 → 아이 손
-  const reel = [-W * .04 + 60 * Math.min(W, H * 1.7) / 2300, H * .98 - 200 * Math.min(W, H * 1.7) / 2300];
-  const nzs = hoses.concat([mouseHs]).filter(h => h.grabbing && h.nozzle).map(h => h.nozzle);
-  for (const nz of nzs) {
-    const nb = [nz.x - Math.cos(nz.a) * 20 * K, nz.y - Math.sin(nz.a) * 20 * K], hc = HELMET[nz.idx % 4], hd = [hc[0] * .7, hc[1] * .7, hc[2] * .7];
-    const hose = () => { ctx.beginPath(); ctx.moveTo(reel[0], reel[1]); ctx.bezierCurveTo(reel[0] + W * .1, H * 1.02, nb[0] - Math.cos(nz.a) * 200 * K, H * .98, nb[0] - Math.cos(nz.a) * 70 * K, nb[1] - Math.sin(nz.a) * 70 * K + 40 * K); ctx.quadraticCurveTo(nb[0] - Math.cos(nz.a) * 30 * K, nb[1] - Math.sin(nz.a) * 30 * K, nb[0], nb[1]); };
-    hose(); ctx.lineCap = 'round'; ctx.lineWidth = 30 * K; ctx.strokeStyle = css(hd); ctx.stroke(); hose(); ctx.lineWidth = 20 * K; ctx.strokeStyle = css(hc); ctx.stroke(); hose(); ctx.lineWidth = 6 * K; ctx.strokeStyle = css([255, 255, 255], .45); ctx.stroke();
-  }
-  drawPerson(r, false);
-  for (const nozzle of nzs) {
-    ctx.save(); ctx.translate(nozzle.x, nozzle.y); ctx.rotate(nozzle.a);
-    rrect(-22 * K, -17 * K, 34 * K, 34 * K, 9 * K, [255, 200, 50]); rrect(-22 * K, -17 * K, 34 * K, 34 * K, 9 * K, [200, 140, 20], 3 * K);
-    poly([[10 * K, -13 * K], [46 * K, -8 * K], [46 * K, 8 * K], [10 * K, 13 * K]], [210, 214, 228]); rrect(42 * K, -10 * K, 8 * K, 20 * K, 3 * K, [150, 154, 170]);
-    rrect(-8 * K, 14 * K, 10 * K, 22 * K, 4 * K, [255, 200, 50]);
-    ctx.restore();
-  }
-  // 불 (아이 앞)
-  for (const f of fires) {
-    const [x, y] = firePos(f), wr = Math.min(W, H) * .12;
-    if (!f.out) { const hitShake = now - f.hitT < 100 ? rnd(-3, 3) * K : 0; drawFlame(x + hitShake, y, fireR(f), now, f.hp, true, f.ph); }
-    else { const k = clamp((now - f.outT) / 600, 0, 1); drawAnimal(f.animal, x, y + (1 - easeOut(k)) * 40 * K, wr * .5 * easeOut(k), now); if (now - f.outT < 2200) outlined('고마워요!', x, y - wr * 1.25, 30 * K, [255, 120, 150], WHITE, 7 * K); }
-  }
-  // 불티
-  ctx.save(); ctx.globalCompositeOperation = 'lighter'; for (const e of embers) { const t = clamp((now - e.t0) / e.life, 0, 1); circle(e.x, e.y, (4 - t * 3) * K, [255, 190, 80], 0, 1 - t); } ctx.restore();
-  // 물줄기
-  ctx.save(); ctx.lineCap = 'round';
-  for (const d of drops) { ctx.globalAlpha = .5; seg(d.px, d.py, d.x, d.y, 12 * K * d.s, [90, 170, 255]); }
-  for (const d of drops) { ctx.globalAlpha = .85; seg(d.px, d.py, d.x, d.y, 4 * K * d.s, [225, 245, 255]); }
-  ctx.restore();
-  for (const nozzle of nzs) { const mx = nozzle.x + Math.cos(nozzle.a) * 52 * K, my = nozzle.y + Math.sin(nozzle.a) * 52 * K; for (let i = 0; i < 3; i++) circle(mx + rnd(-8, 8) * K, my + rnd(-8, 8) * K, rnd(6, 12) * K, WHITE, 0, .5); }
-  // 안내
-  if (doneT > 0) {
-    const k = clamp((now - doneT - 800) / 500, 0, 1);
-    if (k > 0) { ctx.save(); ctx.translate(W / 2, 150 * K); ctx.scale(easeOut(k), easeOut(k)); circle(0, 0, 70 * K, [255, 214, 90]); circle(0, 0, 70 * K, WHITE, 8 * K); star5(0, -6 * K, 40 * K, [236, 60, 64]); text('119', 0, 34 * K, 22 * K, [200, 40, 50]); ctx.restore(); outlined('멋진 소방관이에요!', W / 2, H - 60 * K, 54 * K, [255, 120, 80], WHITE, 12 * K); }
-  } else if (!grabbing && now - modeT > 2500) {
-    const msg = '두 손을 모아서 호스를 잡아요!'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H - 70 * K - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H - 69 * K, 30 * K, INK);
-  }
-  if (now - modeT < 2500) { const k = clamp((now - modeT) / 400, 0, 1); ctx.save(); ctx.translate(W / 2, H - 70 * K); ctx.scale(easeOut(k), easeOut(k)); outlined('불을 꺼 주세요!', 0, 0, 70 * K, [255, 110, 80], WHITE, 14 * K); ctx.restore(); }
-  for (let i = 0; i < fires.length; i++) { const f = fires[i], x = 300 * K + i * 52 * K; if (f.out) { circle(x, 40 * K, 20 * K, WHITE); star5(x, 40 * K, 14 * K, [255, 206, 60]); } else drawFlame(x, 46 * K, 16 * K, now, 1, false, f.ph); }
-}
+
 
 // ---------- 공통 ----------
 function update(now, dt) {
@@ -535,23 +678,26 @@ function drawTop(now) {
   circle(sx + 22 * K, ty, 20 * K, [255, 214, 90]); star5(sx + 22 * K, ty, 12 * K, [236, 60, 64]); text('× ' + badges, sx + 50 * K, ty + 2, 28 * K, INK, 'left');
   star5(sx + 140 * K, ty, 19 * K, [255, 206, 60]); text('× ' + stars, sx + 164 * K, ty + 2, 28 * K, INK, 'left');
 }
-function drawTitle(now) {
-  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, '#ffe7e0'); g.addColorStop(1, '#fff6e6'); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  outlined('꼬마 소방관', W / 2, H * .15, Math.min(110 * K, W / 8), [236, 70, 70], WHITE, 16 * K);
-  drawTruckRear(W / 2, H * .72, Math.min(W, H * 1.7) / 1500, Math.sin(now / 600) * .3, now, .5);
-  drawFlame(W * .2, H * .5, 50 * K, now, 1, true, 0); drawFlame(W * .8, H * .5, 50 * K, now, 1, true, 2);
-  const by = H * .87, bw = Math.min(360 * K, W * .6), bh = 90 * K; btn.start = { x: W / 2 - bw / 2, y: by - bh / 2, w: bw, h: bh };
-  const pul = 1 + Math.sin(now / 300) * .03;
-  ctx.save(); ctx.translate(W / 2, by); ctx.scale(pul, pul); rrect(-bw / 2, -bh / 2, bw, bh, bh / 2, [236, 70, 70]); rrect(-bw / 2, -bh / 2, bw, bh, bh / 2, WHITE, 6 * K); text('출동!', 0, 2, 50 * K, WHITE); ctx.restore();
-  if (state === 'loading') { const lw = Math.min(W * .92, 620 * K); rrect(W / 2 - lw / 2, H * .3 - 32 * K, lw, 64 * K, 32 * K, WHITE, 0, .95); text(loadMsg, W / 2, H * .3, 26 * K, INK); }
-  if (state === 'error') { const lines = errMsg.split('\n'), lh = 38 * K, bw2 = Math.min(W * .94, 860 * K), y0 = H * .3 - lines.length * lh / 2; rrect(W / 2 - bw2 / 2, y0 - lh, bw2, lh * (lines.length + 1), 24 * K, WHITE, 0, .96); lines.forEach((l, i) => text(l, W / 2, y0 + i * lh, 26 * K, [200, 80, 110])); }
-}
+
 function drawParts(now) { for (const p of parts) { const a = clamp(1 - (now - p.t0) / p.life, 0, 1); ctx.save(); ctx.globalAlpha = Math.min(1, a * 1.6); if (p.k === 's') star5(p.x, p.y, p.r, p.col); else if (p.k === 'h') heart(p.x, p.y, p.r * .8, p.col); else circle(p.x, p.y, p.r * .5, p.col); ctx.restore(); } }
 function draw(now) {
   if (state !== 'play') { drawTitle(now); drawParts(now); return; }
   if (mode === 'drive') drawDrive(now); else drawFireScene(now);
+  drawIris(now);
   drawParts(now); drawTop(now);
   if (!(window.__fakePerson || window.__fakePeople) && now - seenT > 2000 && !(mode === 'fire' && mouseHose)) { const msg = '카메라 앞에 서 주세요'; ctx.font = `${Math.round(30 * K)}px ${FONT}`; const tw = ctx.measureText(msg).width + 50 * K; rrect(W / 2 - tw / 2, H * .55 - 30 * K, tw, 60 * K, 30 * K, WHITE, 0, .92); text(msg, W / 2, H * .55, 30 * K, INK); }
+}
+function drawTitle(now) {
+  if (!segs.length) buildTrack();
+  pos = (now * 2.6) % trackLen; const seg0 = segs[Math.floor(pos / SEG) % segs.length]; steer = lerp(steer, clamp(seg0.curve / 5, -1, 1), .04); playerX = 0; skyOff = now * .000004;
+  drawWorld(now); sirenOn = state !== 'error';
+  drawTruckRear(W / 2 + steer * 18 * K, H * .755, Math.min(W, H * 1.7) / 1650, steer, now, .7); sirenOn = false;
+  outlined('꼬마 소방관', W / 2, H * .14, Math.min(112 * K, W / 8), [232, 48, 54], WHITE, 20 * K);
+  const by = H * .88, bw = Math.min(360 * K, W * .6), bh = 92 * K; btn.start = { x: W / 2 - bw / 2, y: by - bh / 2, w: bw, h: bh };
+  const pul = 1 + Math.sin(now / 300) * .03;
+  ctx.save(); ctx.translate(W / 2, by); ctx.scale(pul, pul); rrect(-bw / 2, -bh / 2 + 9 * K, bw, bh, bh / 2, [120, 16, 34]); box(-bw / 2, -bh / 2, bw, bh, bh / 2, lg(0, -bh / 2, 0, bh / 2, [255, 124, 110], [226, 40, 50]), WHITE, 6 * K); rrect(-bw / 2 + 22 * K, -bh / 2 + 11 * K, bw - 44 * K, 16 * K, 8 * K, WHITE, 0, .32); text('출동!', 0, 3, 52 * K, WHITE); ctx.restore();
+  if (state === 'loading') pillMsg(loadMsg, H * .3);
+  if (state === 'error') { const lines = errMsg.split('\n'), lh = 38 * K, bw2 = Math.min(W * .94, 860 * K), y0 = H * .36 - lines.length * lh / 2; rrect(W / 2 - bw2 / 2, y0 - lh, bw2, lh * (lines.length + 1), 24 * K, WHITE, 0, .96); lines.forEach((l, i) => text(l, W / 2, y0 + i * lh, 26 * K, [200, 80, 110])); }
 }
 let last = performance.now();
 function frame(now) { const dt = Math.min(.1, (now - last) / 1000); last = now; update(now, dt); draw(now); requestAnimationFrame(frame); }
@@ -572,7 +718,7 @@ async function begin() {
   } catch (e) { state = 'error'; errMsg = (!window.isSecureContext || /^(content|file):/.test(location.protocol)) ? '카메라를 켤 수 없어요.\nhttps:// 주소로 열어야 카메라가 켜져요.' : '카메라를 켤 수 없어요.\n주소창 왼쪽 아이콘 → 권한에서 카메라를 "허용"해 주세요.'; return; }
   try { loadMsg = '동작 인식을 준비하는 중이에요... (인터넷 필요)'; if (!(window.__fakePerson || window.__fakePeople)) await loadModel(); }
   catch (e) { console.error(e); state = 'error'; errMsg = '동작 인식을 불러오지 못했어요.\n인터넷이 연결되어 있는지 확인하고 다시 눌러 주세요.'; return; }
-  state = 'play'; seenT = performance.now(); buildTrack(); startDrive(performance.now());
+  state = 'play'; seenT = performance.now(); buildTrack(); pos = 0; steer = 0; skyOff = 0; playerX = 0; startDrive(performance.now());
 }
 const inC = (b, x, y) => b && Math.hypot(x - b.x, y - b.y) < b.r + 8;
 const inR = (b, x, y) => b && x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
