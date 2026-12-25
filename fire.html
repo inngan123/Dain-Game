@@ -91,7 +91,7 @@ const maskCv = document.createElement('canvas'), maskCtx = maskCv.getContext('2d
 const cutCv = document.createElement('canvas'), cutCtx = cutCv.getContext('2d');
 let hasCut = false;
 async function startCamera() {
-  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 540 } }, audio: false });
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
   video.srcObject = stream; await video.play();
 }
 async function loadModel() {
@@ -135,7 +135,17 @@ function pickMain() {   // 왼쪽부터 순서대로, 운전은 가장 가까운
 }
 const VA = () => (video.videoWidth && video.videoHeight) ? video.videoWidth / video.videoHeight : 16 / 9;
 // 아이 모습이 그려지는 자리
-function fireRect() { const a = VA(), h = Math.min(H * .8, W * .56 / a), w = h * a; return { x: (W - w) / 2, y: H - h, w, h }; }
+// 불 끌 때는 화면 전체를 써요 (폰이 더 길쭉하면 위아래만 조금 잘림, 머리 쪽을 남김)
+function fireRect() { const a = VA(), s = Math.max(W / a, H), w = s * a; return { x: (W - w) / 2, y: (H - s) * .3, w, h: s }; }
+let camFull = false, cutScore = 0;
+function pickView(dt) {   // 혼자이고 오려내기가 잘 되면 집 앞에 세우고, 여러 명이면 카메라를 통째로 크게
+  cutScore = clamp(cutScore + ((hasCut && maskOK) ? 1 : -1) * dt * 1.5, 0, 1);
+  if (people.length >= 2) groupT += dt; if (groupT > .4 || cutScore < .15) camFull = true; else if (cutScore > .85) camFull = false;
+}
+let groupT = 0;
+function drawFullCam(r) { if (video.readyState >= 2) { ctx.save(); ctx.translate(r.x + r.w, r.y); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, r.w, r.h); ctx.restore(); } }
+function drawHelmets(r) { const keep = person; people.forEach((pp, i) => { person = pp; if (vis(0, 7, 8)) drawHelmet(r, i); }); person = keep; }
+function drawCutout(r) { ctx.save(); ctx.translate(r.x + r.w, r.y); ctx.scale(-1, 1); ctx.shadowColor = 'rgba(255,255,255,.95)'; ctx.shadowBlur = 14 * K; ctx.drawImage(cutCv, 0, 0, r.w, r.h); ctx.restore(); }
 function pipRect() { const a = VA(), h = Math.min(H * .3, W * .24 / a), w = h * a; return { x: W - w - 16 * K, y: 80 * K, w, h }; }
 const P = (r, i) => [r.x + person.n[i][0] * r.w, r.y + person.n[i][1] * r.h];
 const vis = (...ids) => person && ids.every(i => person.vis[i] > .35);
@@ -358,7 +368,7 @@ let facadeKey = '';
 function facade() {
   const key = 'facade' + W + 'x' + H + '_' + houseKind; if (facadeKey !== key) { delete BAKED[facadeKey]; facadeKey = key; }
   return bake(key, 0, 0, W, H, DPR, () => {
-    const [wall, roof] = WALLS[houseKind], eave = H * .245, x0 = W * .025, x1 = W * .975;
+    const [wall, roof] = WALLS[houseKind], eave = H * .115, x0 = W * .025, x1 = W * .975;
     ctx.fillStyle = lg(0, 0, 0, H, [110, 180, 240], [226, 244, 255]); ctx.fillRect(0, 0, W, H);
     // 벽: 나무 판자
     ctx.fillStyle = lg(x0, 0, x1, 0, dk(wall, .1), lt(wall, .3), wall, dk(wall, .14)); ctx.fillRect(x0, eave - 4, x1 - x0, H);
@@ -456,10 +466,15 @@ function drawNozzle(n) {
 function drawFireScene(now) {
   const alive = fires.filter(f => !f.out).length, heat = alive / Math.max(1, fires.length);
   dusk = dusk == null ? heat : lerp(dusk, heat, .06);
-  ctx.drawImage(facade().hi, 0, 0, W, H);
-  for (const f of fires) { const [x, y] = firePos(f); if (f.fy > .2) drawWindow(x, y, Math.min(W, H) * .12, f, now); }
+  const r = fireRect(), fc = facade();
+  if (camFull) {   // 카메라 화면 전체 + 위에 지붕, 양옆에 기둥
+    ctx.fillStyle = '#cfe6fa'; ctx.fillRect(0, 0, W, H); drawFullCam(r);
+    const cut = H * .115 + 9 * K, pw = W * .025 + 18 * K; ctx.drawImage(fc.hi, 0, 0, fc.hi.width, cut * DPR, 0, 0, W, cut);
+    ctx.fillStyle = lg(0, cut, 0, cut + 40 * K, 'rgba(50,30,90,.35)', 'rgba(50,30,90,0)'); ctx.fillRect(0, cut, W, 40 * K);
+  } else ctx.drawImage(fc.hi, 0, 0, W, H);
+  for (const f of fires) { const [x, y] = firePos(f); if (f.fy > .2) drawWindow(x, y, Math.min(W, H) * .11, f, now); }
   // 해 질 녘처럼 살짝 어둡게 → 불을 끌수록 환해져요
-  if (dusk > .01) { ctx.fillStyle = lg(0, 0, 0, H, css([52, 30, 104], .5 * dusk), css([96, 40, 96], .3 * dusk)); ctx.fillRect(0, 0, W, H); }
+  if (dusk > .01) { ctx.fillStyle = lg(0, 0, 0, H, css([52, 30, 104], (camFull ? .16 : .5) * dusk), css([96, 40, 96], (camFull ? .04 : .3) * dusk)); ctx.fillRect(0, 0, W, H); }
   for (const f of fires) if (!f.out) { const [x, y] = firePos(f), fl = 1 + Math.sin(now / 85 + f.ph) * .05; glow('fire', [255, 140, 50], x, y - fireR(f) * .4, fireR(f) * 4.6 * fl, .75); }
   if (doneT > 0) { const k = clamp((now - doneT - 500) / 1200, 0, 1); if (k > 0) { ctx.save(); ctx.lineWidth = 15 * K; ['#ff7a8a', '#ffb060', '#ffe070', '#8fe08a', '#7ac4ff', '#b79bff'].forEach((c, i) => { ctx.globalAlpha = .62; ctx.strokeStyle = c; ctx.beginPath(); ctx.arc(W / 2, H * 1.02, Math.min(W * .46, H * .92) - i * 15 * K, Math.PI, Math.PI * (1 + easeOut(k))); ctx.stroke(); }); ctx.restore(); } }
   // 소방차
@@ -467,16 +482,17 @@ function drawFireScene(now) {
   ctx.save(); ctx.translate(tx, ty); ctx.scale(ts, ts); put(parkedTruck()); if (Math.floor(now / 190) % 2) glow('siren1', [72, 136, 255], 357, -215, 130, .9); ctx.restore();
   for (const s of smoke) { const t = clamp((now - s.t0) / s.life, 0, 1); if (now >= s.t0) puff(s.x + Math.sin(t * 4 + s.r) * 14 * K, s.y - t * 170 * K, s.r * (1.1 + t * 1.8), s.white, (s.white ? 1 : .75) * (1 - t) * Math.min(1, t * 8)); }
   // 호스 (소방차 → 손)
-  const r = fireRect(), reel = [tx + 90 * ts, ty - 60 * ts], nzs = hoses.concat([mouseHs]).filter(h => h.grabbing && h.nozzle).map(h => h.nozzle);
+  const reel = [tx + 90 * ts, ty - 60 * ts], nzs = hoses.concat([mouseHs]).filter(h => h.grabbing && h.nozzle).map(h => h.nozzle);
   for (const n of nzs) {
     const c = HELMET[n.idx % 4], ca = Math.cos(n.a), sa = Math.sin(n.a), nx = n.x - ca * 26 * K, ny = n.y - sa * 26 * K, wob = Math.sin(now / 140 + n.idx) * 5 * K;
     const path = () => { ctx.beginPath(); ctx.moveTo(reel[0], reel[1]); ctx.bezierCurveTo(reel[0] + W * .1, H * 1.03 + wob, nx - ca * 190 * K, H * .99 - wob, nx - ca * 70 * K, ny - sa * 70 * K + 44 * K); ctx.quadraticCurveTo(nx - ca * 30 * K, ny - sa * 30 * K, nx, ny); };
     ctx.lineCap = 'round'; for (const [w, col, a, oy] of [[32, [30, 16, 60], .22, 7], [28, dk(c, .45), 1, 0], [22, c, 1, 0], [6, WHITE, .5, -5]]) { ctx.save(); ctx.translate(0, oy * K); path(); ctx.lineWidth = w * K; ctx.strokeStyle = css(col, a); ctx.stroke(); ctx.restore(); }
   }
-  drawPerson(r, false);
+  if (!camFull) drawCutout(r);
+  drawHelmets(r);
   // 불꽃 / 동물 친구
   for (const f of fires) {
-    const [x, y] = firePos(f), wr = Math.min(W, H) * .12;
+    const [x, y] = firePos(f), wr = Math.min(W, H) * .11;
     if (!f.out) drawFlame(x + (now - f.hitT < 100 ? rnd(-3, 3) * K : 0), y, fireR(f), now, f.hp, true, f.ph);
     else { const k = clamp((now - f.outT) / 600, 0, 1), pop = easeOut(k) * (1 + Math.sin(k * Math.PI) * .25); drawAnimal(f.animal, x, y + (1 - easeOut(k)) * 40 * K, wr * .55 * pop, now); if (now - f.outT < 2200) outlined('고마워요!', x, f.fy < .2 ? y + wr * .85 : y - wr * 1.2, 32 * K, [255, 104, 144], WHITE, 8 * K); }
   }
@@ -594,14 +610,19 @@ function updateDrive(now, dt) {
 // ============================================================
 function startFire(now) {
   mode = 'fire'; modeT = now; dusk = null; doneT = -1; drops = []; embers = []; smoke = []; houseKind = (houseKind + 1) % 3;
-  const spots = [[.14, .38], [.86, .38], [.5, .17], [.86, .72]];
-  const nF = Math.min(4, 2 + Math.max(1, people.length));
-  fires = spots.slice(0, 2).concat(spots.slice(2).sort(() => Math.random() - .5).slice(0, nF - 2)).map(([fx, fy]) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU), hitT: 0 }));
+  groupT = people.length >= 2 ? 1 : 0; cutScore = hasCut && maskOK ? 1 : 0; camFull = groupT > 0 || !cutScore;
+  // 불 자리: 지금 서 있는 사람들의 머리와 몸에서 먼 곳부터 골라요
+  const r = fireRect(), av = []; for (const p of people) for (const j of [0, 11, 12]) av.push([r.x + p.n[j][0] * r.w, r.y + p.n[j][1] * r.h]);
+  let cand = [[.1, .32], [.3, .3], [.5, .3], [.7, .3], [.9, .32], [.09, .7], [.91, .7]].map(c => ({ c, d: Math.min(W, ...av.map(q => Math.hypot(q[0] - c[0] * W, q[1] - c[1] * H))) + rnd(0, 40) * K }));
+  const nF = Math.min(4, 2 + Math.max(1, people.length)), spots = [];
+  cand.sort((p, q) => q.d - p.d); for (const gap of [.3, .19]) for (const { c } of cand) if (spots.length < nF && !spots.includes(c) && spots.every(s => Math.hypot((s[0] - c[0]) * 1.4, s[1] - c[1]) > gap)) spots.push(c);
+  fires = spots.map(([fx, fy]) => ({ fx, fy, hp: 1, out: false, outT: 0, animal: pick(['cat', 'dog', 'bunny', 'chick']), ph: rnd(0, TAU), hitT: 0 }));
   sirenOn = false; Snd.setSiren(false); Snd.setEngine(false, 0); Snd.alarm();
 }
 function firePos(f) { return [f.fx * W, f.fy * H]; }
-function fireR(f) { return Math.min(W, H) * .11 * (.4 + .6 * Math.max(0, f.hp)); }
+function fireR(f) { return Math.min(W, H) * .1 * (.4 + .6 * Math.max(0, f.hp)); }
 function updateFire(now, dt) {
+  pickView(dt);
   const r = fireRect();
   const keep = person, list = people.slice(0, 4);
   while (hoses.length < list.length) hoses.push({ grabbing: false, grabT: 0, releaseT: 0, aim: -Math.PI / 2, nozzle: null });
